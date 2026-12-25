@@ -1058,19 +1058,89 @@ export class CaveEnvironmentRenderer {
     playerY: number,
     camXOverride?: number,
     camYOverride?: number,
-    boostScale = 1
+    boostScale = 1,
+    viewBounds?: { minX: number; minY: number; w: number; h: number }
   ): void {
     const camX = camXOverride !== undefined ? camXOverride : playerX - WIDTH / 2;
     const camY = camYOverride !== undefined ? camYOverride : playerY - HEIGHT / 2;
+    const destX = viewBounds ? viewBounds.minX : 0;
+    const destY = viewBounds ? viewBounds.minY : 0;
+    const destW = viewBounds ? viewBounds.w : WIDTH;
+    const destH = viewBounds ? viewBounds.h : HEIGHT;
 
     for (const layer of this.caveScene.layers) {
       const sx = layer.padX - camX * layer.factor;
       const sy = layer.padY - camY * layer.factor;
       targetCtx.save();
       targetCtx.globalAlpha = Math.min(1, (useLitAlpha ? layer.litAlpha : layer.baseAlpha) * boostScale);
-      targetCtx.drawImage(layer.canvas, sx, sy, WIDTH, HEIGHT, 0, 0, WIDTH, HEIGHT);
+      targetCtx.drawImage(layer.canvas, sx, sy, WIDTH, HEIGHT, destX, destY, destW, destH);
       targetCtx.restore();
     }
+  }
+
+  renderOuterCaveSurround(
+    ctx: CanvasRenderingContext2D,
+    viewMinX: number,
+    viewMinY: number,
+    viewW: number,
+    viewH: number,
+    lanternPos: Point2D,
+    oilScale: number
+  ): void {
+    const hasExtra =
+      viewMinX < -0.5 || viewMinY < -0.5 || viewMinX + viewW > WIDTH + 0.5 || viewMinY + viewH > HEIGHT + 0.5;
+    if (!hasExtra) return;
+
+    // Tile mirrored stone texture seamlessly across the extended cave edges
+    const startCol = Math.floor(viewMinX / WIDTH);
+    const endCol = Math.floor((viewMinX + viewW) / WIDTH);
+    const startRow = Math.floor(viewMinY / HEIGHT);
+    const endRow = Math.floor((viewMinY + viewH) / HEIGHT);
+
+    ctx.save();
+    // Clip strictly outside the playable 0..WIDTH, 0..HEIGHT chamber so we never overwrite it
+    ctx.beginPath();
+    ctx.rect(viewMinX - 2, viewMinY - 2, viewW + 4, viewH + 4);
+    ctx.rect(0, 0, WIDTH, HEIGHT);
+    ctx.clip('evenodd');
+
+    ctx.globalAlpha = 0.42;
+    for (let row = startRow; row <= endRow; row++) {
+      for (let col = startCol; col <= endCol; col++) {
+        if (col === 0 && row === 0) continue;
+        const flipX = Math.abs(col) % 2 === 1;
+        const flipY = Math.abs(row) % 2 === 1;
+        ctx.save();
+        ctx.translate(col * WIDTH + (flipX ? WIDTH : 0), row * HEIGHT + (flipY ? HEIGHT : 0));
+        ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+        ctx.drawImage(this.floorCanvas, 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Subtle lantern spill reaching slightly onto the bordering cavern ledges
+    const spillR = Math.max(90, 240 * oilScale);
+    const sg = ctx.createRadialGradient(lanternPos.x, lanternPos.y, 12, lanternPos.x, lanternPos.y, spillR);
+    sg.addColorStop(0, 'rgba(218, 168, 96, 0.2)');
+    sg.addColorStop(0.55, 'rgba(84, 114, 130, 0.12)');
+    sg.addColorStop(1, 'rgba(4, 7, 10, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(viewMinX, viewMinY, viewW, viewH);
+
+    // Gently shade the outer rock shelf so the reachable chamber reads naturally
+    ctx.fillStyle = 'rgba(3, 6, 9, 0.26)';
+    ctx.fillRect(viewMinX, viewMinY, viewW, viewH);
+
+    // Soft rock ledge shadow framing the playable chamber perimeter
+    ctx.strokeStyle = 'rgba(2, 4, 7, 0.72)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(-5, -5, WIDTH + 10, HEIGHT + 10);
+
+    ctx.strokeStyle = 'rgba(116, 148, 162, 0.22)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-1, -1, WIDTH + 2, HEIGHT + 2);
+    ctx.restore();
   }
 
   renderCaveBackground(
@@ -1186,9 +1256,17 @@ export class CaveEnvironmentRenderer {
     ctx.drawImage(this.caveMaskCanvas, 0, 0);
   }
 
-  renderDistantMist(ctx: CanvasRenderingContext2D, mistBands: MistBand[], visualTime: number): void {
+  renderDistantMist(
+    ctx: CanvasRenderingContext2D,
+    mistBands: MistBand[],
+    visualTime: number,
+    viewBounds?: { minX: number; minY: number; w: number; h: number }
+  ): void {
+    const minX = viewBounds ? viewBounds.minX : 0;
+    const totalW = viewBounds ? viewBounds.w : WIDTH;
+    const span = totalW + 320;
     for (const band of mistBands) {
-      const mx = ((band.x + visualTime * band.speed + WIDTH * 2) % (WIDTH + 320)) - 160;
+      const mx = minX + (((band.x + visualTime * band.speed + span * 2) % span) - 160);
       const my = band.y + Math.sin(visualTime * 0.35 + band.phase) * 14;
       ctx.save();
       ctx.globalAlpha = 0.58;
@@ -1839,14 +1917,23 @@ export class CaveEnvironmentRenderer {
     }
   }
 
-  renderLanternVignette(ctx: CanvasRenderingContext2D, lanternPos: Point2D, oilScale: number): void {
+  renderLanternVignette(
+    ctx: CanvasRenderingContext2D,
+    lanternPos: Point2D,
+    oilScale: number,
+    viewBounds?: { minX: number; minY: number; w: number; h: number }
+  ): void {
+    const vx = viewBounds ? viewBounds.minX : 0;
+    const vy = viewBounds ? viewBounds.minY : 0;
+    const vw = viewBounds ? viewBounds.w : WIDTH;
+    const vh = viewBounds ? viewBounds.h : HEIGHT;
     const inner = Math.max(42, 74 * oilScale);
-    const outer = Math.max(220, 410 * Math.max(0.55, oilScale));
+    const outer = Math.max(240, Math.max(420, Math.hypot(vw, vh) * 0.52) * Math.max(0.55, oilScale));
     const vig = ctx.createRadialGradient(lanternPos.x, lanternPos.y, inner, lanternPos.x, lanternPos.y, outer);
     vig.addColorStop(0, 'rgba(4, 7, 10, 0)');
-    vig.addColorStop(0.55, 'rgba(4, 7, 10, 0.24)');
-    vig.addColorStop(1, 'rgba(2, 4, 7, 0.72)');
+    vig.addColorStop(0.52, 'rgba(4, 7, 10, 0.2)');
+    vig.addColorStop(1, 'rgba(2, 4, 7, 0.62)');
     ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillRect(vx, vy, vw, vh);
   }
 }

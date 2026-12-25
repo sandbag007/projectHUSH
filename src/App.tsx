@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ControlsGuide } from './components/ControlsGuide';
 import { StoneButton } from './components/StoneButton';
-import { HEIGHT, LEVELS, PAGES_PER_LEVEL, STONES_PER_LEVEL, WIDTH } from './game/constants';
+import { LEVELS, PAGES_PER_LEVEL, STONES_PER_LEVEL } from './game/constants';
 import { HushEngine } from './game/engine';
 import type { ActiveKeysState, EngineSnapshot } from './game/types';
 
@@ -72,6 +72,70 @@ export default function App() {
   const [isTouch, setIsTouch] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
   const [rotateDismissed, setRotateDismissed] = useState(false);
+  const [fullscreenSupported, setFullscreenSupported] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const current = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    try {
+      if (current) {
+        if (typeof doc.exitFullscreen === 'function') {
+          void doc.exitFullscreen().catch(() => {});
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          void doc.webkitExitFullscreen();
+        }
+      } else if (typeof rootEl.requestFullscreen === 'function') {
+        void rootEl.requestFullscreen().catch(() => {});
+      } else if (typeof rootEl.webkitRequestFullscreen === 'function') {
+        void rootEl.webkitRequestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial or unsupported state
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const doc = document as Document & {
+      webkitFullscreenEnabled?: boolean;
+      webkitFullscreenElement?: Element | null;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const supported = Boolean(
+      (doc.fullscreenEnabled && typeof rootEl.requestFullscreen === 'function') ||
+        (doc.webkitFullscreenEnabled && typeof rootEl.webkitRequestFullscreen === 'function')
+    );
+    setFullscreenSupported(supported);
+    const syncFs = () => setIsFullscreen(Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement));
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs as EventListener);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!supported) return;
+        e.preventDefault();
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs as EventListener);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [toggleFullscreen]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -171,7 +235,7 @@ export default function App() {
 
   return (
     <div className="hush-stage">
-      <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} className="hush-canvas" />
+      <canvas ref={canvasRef} className="hush-canvas" />
 
       {/* Suggest rotating phone on portrait mobile (non-blocking) */}
       {isTouch && isPortrait && !rotateDismissed && (
@@ -263,7 +327,7 @@ export default function App() {
             <div
               key={toastId}
               className={`absolute left-1/2 -translate-x-1/2 ${
-                isTouch ? 'top-[62px]' : 'bottom-4'
+                isTouch ? 'top-[calc(max(12px,env(safe-area-inset-top,0px))+56px)]' : 'bottom-4'
               } z-[4] flex justify-center w-full pointer-events-none`}
               aria-live="polite"
             >
@@ -321,6 +385,17 @@ export default function App() {
             >
               Settings
             </StoneButton>
+            {fullscreenSupported && (
+              <StoneButton
+                className="w-full"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleFullscreen();
+                }}
+              >
+                {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              </StoneButton>
+            )}
           </div>
         </div>
       )}
@@ -554,6 +629,17 @@ export default function App() {
             >
               Settings
             </StoneButton>
+            {fullscreenSupported && (
+              <StoneButton
+                className="w-full"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleFullscreen();
+                }}
+              >
+                {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              </StoneButton>
+            )}
             <StoneButton
               className="w-full"
               onClick={(e) => {

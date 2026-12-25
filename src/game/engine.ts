@@ -350,6 +350,23 @@ export class HushEngine {
     y: HEIGHT / 2,
   };
 
+  private view = {
+    cssW: WIDTH,
+    cssH: HEIGHT,
+    dpr: 1,
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    minX: 0,
+    minY: 0,
+    maxX: WIDTH,
+    maxY: HEIGHT,
+    w: WIDTH,
+    h: HEIGHT,
+  };
+  private safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+  private resizeObserver: ResizeObserver | null = null;
+
   constructor(
     canvas: HTMLCanvasElement,
     onStateChange: (snapshot: EngineSnapshot) => void,
@@ -403,6 +420,7 @@ export class HushEngine {
 
     this.audio.setOcclusionResolver((px, py, sx, sy) => this.computeSoundOcclusion(px, py, sx, sy));
     this.applyBrightnessFilter();
+    this.resizeCanvas();
     this.initAmbientParticles();
     this.bindEvents();
     this.emitState();
@@ -797,13 +815,67 @@ export class HushEngine {
     }
   };
 
+  private readSafeAreaInsets(): { top: number; right: number; bottom: number; left: number } {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
+      return { top: 0, right: 0, bottom: 0, left: 0 };
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;inset:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);visibility:hidden;pointer-events:none;';
+    document.body.appendChild(probe);
+    const cs = window.getComputedStyle(probe);
+    const top = parseFloat(cs.paddingTop) || 0;
+    const right = parseFloat(cs.paddingRight) || 0;
+    const bottom = parseFloat(cs.paddingBottom) || 0;
+    const left = parseFloat(cs.paddingLeft) || 0;
+    document.body.removeChild(probe);
+    return { top, right, bottom, left };
+  }
+
+  private resizeCanvas = (): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width || window.innerWidth || WIDTH);
+    const cssH = Math.max(1, rect.height || window.innerHeight || HEIGHT);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    const targetW = Math.max(1, Math.round(cssW * dpr));
+    const targetH = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width !== targetW) this.canvas.width = targetW;
+    if (this.canvas.height !== targetH) this.canvas.height = targetH;
+
+    // Single uniform scale for both X and Y so the entire 800x600 play chamber fits cleanly
+    const scale = Math.min(cssW / WIDTH, cssH / HEIGHT);
+    const offsetX = (cssW - WIDTH * scale) * 0.5;
+    const offsetY = (cssH - HEIGHT * scale) * 0.5;
+    const minX = -offsetX / scale;
+    const minY = -offsetY / scale;
+    const maxX = (cssW - offsetX) / scale;
+    const maxY = (cssH - offsetY) / scale;
+
+    this.view = {
+      cssW,
+      cssH,
+      dpr,
+      scale,
+      offsetX,
+      offsetY,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      w: maxX - minX,
+      h: maxY - minY,
+    };
+    this.safeInsets = this.readSafeAreaInsets();
+  };
+
   private getCanvasPoint(e: { clientX: number; clientY: number }): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const w = rect.width || WIDTH;
-    const h = rect.height || HEIGHT;
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
     return {
-      x: (e.clientX - rect.left) * (WIDTH / w),
-      y: (e.clientY - rect.top) * (HEIGHT / h),
+      x: (localX - this.view.offsetX) / this.view.scale,
+      y: (localY - this.view.offsetY) / this.view.scale,
     };
   }
 
@@ -823,13 +895,13 @@ export class HushEngine {
       return;
     }
 
-    // Left hold / canvas touch moves smoothly toward the pointer
+    // Left hold / canvas touch moves smoothly toward the pointer clamped to the play chamber
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     this.pointer.active = true;
     this.pointer.id = e.pointerId;
-    this.pointer.x = pt.x;
-    this.pointer.y = pt.y;
+    this.pointer.x = Math.max(this.player.radius, Math.min(WIDTH - this.player.radius, pt.x));
+    this.pointer.y = Math.max(this.player.radius, Math.min(HEIGHT - this.player.radius, pt.y));
     this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     this.emitKeysIfChanged();
   };
@@ -843,8 +915,8 @@ export class HushEngine {
     }
     if (this.screenMode !== 'playing' || !this.pointer.active || e.pointerId !== this.pointer.id) return;
     this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    this.pointer.x = pt.x;
-    this.pointer.y = pt.y;
+    this.pointer.x = Math.max(this.player.radius, Math.min(WIDTH - this.player.radius, pt.x));
+    this.pointer.y = Math.max(this.player.radius, Math.min(HEIGHT - this.player.radius, pt.y));
   };
 
   private handlePointerEnd = (e: PointerEvent): void => {
@@ -863,6 +935,11 @@ export class HushEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('resize', this.resizeCanvas);
+    window.addEventListener('orientationchange', this.resizeCanvas);
+    document.addEventListener('fullscreenchange', this.resizeCanvas);
+    document.addEventListener('webkitfullscreenchange', this.resizeCanvas as EventListener);
+    window.visualViewport?.addEventListener('resize', this.resizeCanvas);
     window.addEventListener('pointerup', this.handlePointerEnd);
     window.addEventListener('pointercancel', this.handlePointerEnd);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -872,12 +949,25 @@ export class HushEngine {
     this.canvas.addEventListener('pointercancel', this.handlePointerEnd);
     this.canvas.addEventListener('lostpointercapture', this.handlePointerEnd);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
+      this.resizeObserver.observe(this.canvas);
+    }
   }
 
   private unbindEvents(): void {
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('resize', this.resizeCanvas);
+    window.removeEventListener('orientationchange', this.resizeCanvas);
+    document.removeEventListener('fullscreenchange', this.resizeCanvas);
+    document.removeEventListener('webkitfullscreenchange', this.resizeCanvas as EventListener);
+    window.visualViewport?.removeEventListener('resize', this.resizeCanvas);
     window.removeEventListener('pointerup', this.handlePointerEnd);
     window.removeEventListener('pointercancel', this.handlePointerEnd);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
@@ -3292,7 +3382,8 @@ export class HushEngine {
     useLitAlpha: boolean,
     camXOverride?: number,
     camYOverride?: number,
-    boostScale = 1
+    boostScale = 1,
+    viewBounds?: { minX: number; minY: number; w: number; h: number }
   ): void {
     this.environment.drawParallaxLayers(
       targetCtx,
@@ -3301,7 +3392,8 @@ export class HushEngine {
       this.player.y,
       camXOverride,
       camYOverride,
-      boostScale
+      boostScale,
+      viewBounds
     );
   }
 
@@ -3320,7 +3412,7 @@ export class HushEngine {
   }
 
   private renderDistantMist(): void {
-    this.environment.renderDistantMist(this.ctx, this.mistBands, this.visualTime);
+    this.environment.renderDistantMist(this.ctx, this.mistBands, this.visualTime, this.view);
   }
 
   private renderBoneClusters(lanternPos: { x: number; y: number }, oilScale: number): void {
@@ -3674,70 +3766,80 @@ export class HushEngine {
       ctx.fill();
     }
 
+    // Screen-space safe HUD is rendered separately in renderHudOverlay()
+  }
+
+  private renderHudOverlay(): void {
+    const ctx = this.ctx;
+    const padL = Math.max(14, this.safeInsets.left + 8);
+    const padT = Math.max(14, this.safeInsets.top + 8);
+    const padR = Math.max(14, this.safeInsets.right + 8);
+    const topY = padT + 6;
+
     for (let i = 0; i < this.levelConfig.embers; i++) {
-      const px = 20 + i * 13;
-      const py = 20;
+      const px = padL + 6 + i * 14;
       ctx.beginPath();
-      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.arc(px, topY, 3.4, 0, Math.PI * 2);
       if (i < this.embersCollected) {
-        ctx.fillStyle = 'rgba(255, 186, 76, 0.88)';
+        ctx.fillStyle = 'rgba(255, 186, 76, 0.9)';
         ctx.fill();
       } else {
-        ctx.strokeStyle = 'rgba(255, 186, 76, 0.28)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255, 186, 76, 0.34)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
     }
 
     if (this.goldenEmber) {
-      const gx = 20 + this.levelConfig.embers * 13 + 6;
+      const gx = padL + 6 + this.levelConfig.embers * 14 + 6;
       ctx.save();
-      ctx.translate(gx, 20);
+      ctx.translate(gx, topY);
       ctx.beginPath();
-      ctx.moveTo(0, -4);
-      ctx.lineTo(3.5, 0);
-      ctx.lineTo(0, 4);
-      ctx.lineTo(-3.5, 0);
+      ctx.moveTo(0, -4.5);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-4, 0);
       ctx.closePath();
       if (this.goldenFound) {
         ctx.fillStyle = 'rgba(252, 224, 118, 0.94)';
         ctx.fill();
       } else {
-        ctx.strokeStyle = 'rgba(252, 224, 118, 0.36)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(252, 224, 118, 0.42)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    ctx.fillStyle = 'rgba(215, 226, 236, 0.48)';
-    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(215, 226, 236, 0.62)';
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`Pages ${this.pagesFound}/${PAGES_PER_LEVEL}`, 17, 37);
+    ctx.fillText(`Pages ${this.pagesFound}/${PAGES_PER_LEVEL}`, padL + 2, topY + 19);
 
     // Compact stone pips right under Pages label
     for (let i = 0; i < STONES_PER_LEVEL; i++) {
-      const sx = 21 + i * 11;
-      const sy = 50;
+      const sx = padL + 6 + i * 12;
+      const sy = topY + 33;
       ctx.beginPath();
-      ctx.ellipse(sx, sy, 3.2, 2.3, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy, 3.6, 2.5, 0.2, 0, Math.PI * 2);
       if (i < this.stonesLeft) {
-        ctx.fillStyle = 'rgba(176, 192, 204, 0.8)';
+        ctx.fillStyle = 'rgba(176, 192, 204, 0.85)';
         ctx.fill();
       } else {
-        ctx.strokeStyle = 'rgba(140, 158, 172, 0.28)';
-        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = 'rgba(140, 158, 172, 0.34)';
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
     }
-    ctx.fillStyle = 'rgba(205, 218, 228, 0.42)';
-    ctx.font = '10px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`Stones ${this.stonesLeft}/${STONES_PER_LEVEL}`, 53, 53);
-
+    ctx.fillStyle = 'rgba(205, 218, 228, 0.56)';
     ctx.font = '11px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = 'rgba(215, 226, 236, 0.44)';
+    ctx.fillText(`Stones ${this.stonesLeft}/${STONES_PER_LEVEL}`, padL + 42, topY + 36);
+
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(215, 226, 236, 0.58)';
     ctx.textAlign = 'right';
-    ctx.fillText(`Level ${this.currentLevel + 1}/${LEVELS.length}`, WIDTH - 108, 30);
+    // Sit neatly to the left of the Pause button inside the safe top-right corner
+    ctx.fillText(`Level ${this.currentLevel + 1}/${LEVELS.length}`, this.view.cssW - padR - 98, topY + 10);
   }
 
   private drawHookedFingers(
@@ -3917,7 +4019,7 @@ export class HushEngine {
     if (t > 0.50) {
       const darkT = Math.min(1, (t - 0.50) / 0.58);
       ctx.fillStyle = `rgba(3, 5, 8, ${(darkT * 0.9).toFixed(4)})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillRect(this.view.minX, this.view.minY, this.view.w, this.view.h);
     }
 
     if (t < 1.08) return;
@@ -3936,7 +4038,7 @@ export class HushEngine {
     if (t > 1.90) {
       const fadeT = Math.min(1, (t - 1.90) / 2.25);
       ctx.fillStyle = `rgba(4, 7, 10, ${fadeT.toFixed(4)})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillRect(this.view.minX, this.view.minY, this.view.w, this.view.h);
     }
   }
 
@@ -4171,7 +4273,7 @@ export class HushEngine {
     const ctx = this.ctx;
     const camX = Math.sin(this.visualTime * 0.16) * 180;
     const camY = Math.cos(this.visualTime * 0.12) * 110;
-    this.drawParallaxLayers(ctx, false, camX, camY, 1.6);
+    this.drawParallaxLayers(ctx, false, camX, camY, 1.6, this.view);
     this.renderDistantMist();
 
     const lanPos = { x: 162, y: 458 };
@@ -4235,9 +4337,28 @@ export class HushEngine {
   }
 
   private render(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const liveDpr = Math.min(2, window.devicePixelRatio || 1);
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (Math.abs(rect.width - this.view.cssW) > 0.5 ||
+        Math.abs(rect.height - this.view.cssH) > 0.5 ||
+        liveDpr !== this.view.dpr)
+    ) {
+      this.resizeCanvas();
+    }
+
     const ctx = this.ctx;
+    const v = this.view;
+
+    // 1. Clear full sharp DPR viewport
+    ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
     ctx.fillStyle = BG_COLOR;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillRect(0, 0, v.cssW, v.cssH);
+
+    // 2. Apply single uniform scale + centering transform (no stretching, no black bars)
+    ctx.setTransform(v.dpr * v.scale, 0, 0, v.dpr * v.scale, v.dpr * v.offsetX, v.dpr * v.offsetY);
 
     if (
       this.screenMode === 'mainMenu' ||
@@ -4266,6 +4387,7 @@ export class HushEngine {
       ctx.translate(sx, sy);
     }
 
+    this.environment.renderOuterCaveSurround(ctx, v.minX, v.minY, v.w, v.h, lanternPos, oilScale);
     this.renderCaveBackground(lanternPos, oilScale);
     this.renderDistantMist();
     this.renderFloorPatches(lanternPos, oilScale);
@@ -4371,11 +4493,11 @@ export class HushEngine {
       }
     }
     this.renderCloseEvents();
-    this.environment.renderLanternVignette(ctx, lanternPos, oilScale);
+    this.environment.renderLanternVignette(ctx, lanternPos, oilScale, v);
 
     if (this.lanternDim > 0.02) {
       ctx.fillStyle = `rgba(2, 4, 8, ${(this.lanternDim * 0.48).toFixed(4)})`;
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillRect(v.minX, v.minY, v.w, v.h);
     }
 
     this.renderEdgeFace();
@@ -4385,6 +4507,12 @@ export class HushEngine {
     }
 
     ctx.restore();
+
+    // 3. Draw sharp screen-space HUD inside safe areas
+    ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+    if (this.screenMode === 'playing' || this.screenMode === 'paused') {
+      this.renderHudOverlay();
+    }
   }
 
   private loop = (now: number): void => {

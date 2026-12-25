@@ -10,13 +10,11 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
   background: #04070a;
   overflow: hidden;
   overscroll-behavior: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   font-family: Georgia, "Times New Roman", serif;
   color: #d6e0e8;
   touch-action: none;
@@ -26,15 +24,12 @@ body,
 }
 
 .hush-stage {
-  position: relative;
-  width: min(
-    calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)),
-    calc((100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * 4 / 3)
-  );
-  height: min(
-    calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)),
-    calc((100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) * 3 / 4)
-  );
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
   overflow: hidden;
   background: #04070a;
   touch-action: none;
@@ -203,9 +198,14 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding:
+    max(16px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
   gap: 14px;
   background: rgba(4, 7, 10, 0.42);
+  overflow-y: auto;
   z-index: 10;
 }
 
@@ -636,7 +636,11 @@ body,
   }
 
   .hush-overlay {
-    padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    padding:
+      max(14px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      max(16px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
     overflow-y: auto;
     justify-content: center;
   }
@@ -648,6 +652,46 @@ body,
 
   .hush-toast {
     max-width: min(320px, calc(100% - 28px));
+  }
+}
+
+@media (max-height: 460px) {
+  .hush-overlay {
+    gap: 8px;
+    padding-top: max(10px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .hush-title {
+    font-size: 28px;
+    margin: 0;
+  }
+
+  .hush-heading {
+    font-size: 19px;
+    margin: 0 0 2px;
+  }
+
+  .hush-notice {
+    margin: 0 0 2px;
+    font-size: 11.5px;
+  }
+
+  .hush-levels-grid {
+    gap: 6px;
+    grid-template-columns: repeat(4, minmax(105px, 165px));
+  }
+
+  .stone-btn {
+    min-height: 42px;
+    padding: 7px 16px;
+    font-size: 12.5px;
+  }
+
+  .stone-btn-level {
+    min-height: 42px;
+    padding: 5px 6px;
+    gap: 1px;
   }
 }
 
