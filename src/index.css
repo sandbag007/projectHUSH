@@ -1,0 +1,308 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #04070a;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: Georgia, "Times New Roman", serif;
+  color: #d6e0e8;
+}
+
+.hush-stage {
+  position: relative;
+  width: min(100vw, calc(100vh * 4 / 3));
+  height: min(100vh, calc(100vw * 3 / 4));
+  overflow: hidden;
+  background: #04070a;
+}
+
+.hush-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #04070a;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Carved stone plate buttons */
+.stone-btn {
+  position: relative;
+  min-height: 46px;
+  min-width: 164px;
+  padding: 11px 24px;
+  border-radius: 7px 11px 6px 10px / 9px 6px 10px 7px;
+  border: 2px solid #3c4a56;
+  background-color: #1a232b;
+  background-image:
+    radial-gradient(circle at 9px 9px, #5c3a2b 0, #3b241b 2.2px, transparent 2.8px),
+    radial-gradient(circle at calc(100% - 9px) 9px, #5c3a2b 0, #3b241b 2.2px, transparent 2.8px),
+    radial-gradient(circle at 9px calc(100% - 9px), #5c3a2b 0, #3b241b 2.2px, transparent 2.8px),
+    radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), #5c3a2b 0, #3b241b 2.2px, transparent 2.8px),
+    linear-gradient(172deg, rgba(66, 82, 94, 0.35) 0%, rgba(20, 28, 35, 0.85) 58%, rgba(11, 16, 21, 0.95) 100%);
+  color: rgba(214, 224, 232, 0.92);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.92), 0 1px 0 rgba(176, 206, 220, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(185, 210, 225, 0.18),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.72),
+    0 4px 12px rgba(0, 0, 0, 0.72);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  transition: transform 0.08s ease, box-shadow 0.12s ease, border-color 0.28s ease, color 0.24s ease;
+  white-space: nowrap;
+}
+
+.stone-btn::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 194, 92, 0.34) 0%, rgba(235, 146, 44, 0.14) 50%, rgba(235, 146, 44, 0) 76%);
+  opacity: 0;
+  transform: scale(0.45);
+  transition: opacity 0.3s ease, transform 0.36s ease;
+  pointer-events: none;
+}
+
+.stone-btn::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px dashed rgba(110, 134, 150, 0.14);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.stone-btn:hover:not(:disabled),
+.stone-btn:focus-visible:not(:disabled) {
+  border-color: #8c6b42;
+  color: #fff2d6;
+}
+
+.stone-btn:hover:not(:disabled)::before,
+.stone-btn:focus-visible:not(:disabled)::before {
+  opacity: 1;
+  transform: scale(1.18);
+}
+
+.stone-btn:focus-visible {
+  outline: 2px solid #ffc668;
+  outline-offset: 3px;
+}
+
+.stone-btn:active:not(:disabled) {
+  transform: translateY(2px) scale(0.985);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.9),
+    0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.stone-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  color: rgba(160, 174, 186, 0.6);
+}
+
+.stone-btn-sm {
+  min-height: 42px;
+  min-width: 44px;
+  padding: 8px 16px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.stone-btn-xs {
+  min-height: 36px;
+  min-width: 68px;
+  padding: 5px 10px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.stone-btn-call {
+  min-height: 46px;
+  min-width: 96px;
+  padding: 10px 18px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.stone-btn-level {
+  min-width: 0;
+  padding: 10px 8px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.stone-btn-muted {
+  color: rgba(180, 194, 206, 0.46);
+}
+
+.stone-btn-cooldown {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.stone-cooldown-fill {
+  position: absolute;
+  inset: 0;
+  background: rgba(68, 168, 162, 0.22);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.stone-range {
+  accent-color: #d99b43;
+  cursor: pointer;
+  margin: 0;
+}
+
+.hush-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  gap: 14px;
+  background: rgba(4, 7, 10, 0.42);
+  z-index: 10;
+}
+
+.hush-overlay-solid {
+  background: rgba(4, 7, 10, 0.72);
+}
+
+.hush-title {
+  margin: 0 0 2px;
+  color: rgba(232, 239, 246, 0.94);
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+}
+
+.hush-heading {
+  margin: 0 0 6px;
+  color: rgba(227, 235, 244, 0.92);
+  font-size: 24px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+
+.hush-notice {
+  margin: 0 0 8px;
+  color: rgba(214, 224, 234, 0.68);
+  font-size: 13px;
+  font-family: system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+
+.hush-panel {
+  border-radius: 8px;
+  border: 1px solid rgba(76, 98, 114, 0.48);
+  background: rgba(12, 19, 25, 0.88);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.hush-howto-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(76, 98, 114, 0.48);
+  background: rgba(12, 19, 25, 0.86);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: rgba(218, 228, 236, 0.88);
+}
+
+.hush-stats-box {
+  display: flex;
+  gap: 22px;
+  padding: 8px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(76, 98, 114, 0.4);
+  background: rgba(12, 19, 25, 0.78);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  color: rgba(224, 234, 242, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.hush-curtain {
+  position: absolute;
+  inset: 0;
+  background: #04070a;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+  z-index: 20;
+}
+
+.hush-curtain-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stone-btn,
+  .stone-btn::before,
+  .hush-curtain {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.hush-levels-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(110px, 138px));
+  gap: 10px;
+  justify-content: center;
+  margin: 4px 0 8px;
+}
+
+.hush-howto-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 290px));
+  gap: 10px;
+  max-width: 600px;
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .hush-howto-grid {
+    grid-template-columns: 1fr;
+  }
+  .hush-levels-grid {
+    grid-template-columns: repeat(2, minmax(110px, 145px));
+  }
+}
