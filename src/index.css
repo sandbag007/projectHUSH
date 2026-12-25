@@ -13,19 +13,34 @@ body,
   height: 100%;
   background: #04070a;
   overflow: hidden;
+  overscroll-behavior: none;
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: Georgia, "Times New Roman", serif;
   color: #d6e0e8;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .hush-stage {
   position: relative;
-  width: min(100vw, calc(100vh * 4 / 3));
-  height: min(100vh, calc(100vw * 3 / 4));
+  width: min(
+    calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)),
+    calc((100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * 4 / 3)
+  );
+  height: min(
+    calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)),
+    calc((100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) * 3 / 4)
+  );
   overflow: hidden;
   background: #04070a;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .hush-canvas {
@@ -36,6 +51,7 @@ body,
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* Carved stone plate buttons */
@@ -306,3 +322,332 @@ body,
     grid-template-columns: repeat(2, minmax(110px, 145px));
   }
 }
+
+/* Semi-transparent stone Controls Guide above Call button */
+.hush-controls-panel {
+  width: 176px;
+  padding: 7px 9px 8px;
+  border-radius: 7px 10px 6px 8px / 8px 6px 9px 7px;
+  border: 1px solid rgba(92, 118, 134, 0.44);
+  background: linear-gradient(170deg, rgba(24, 34, 42, 0.72) 0%, rgba(10, 15, 20, 0.78) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(182, 208, 224, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.55);
+  font-family: system-ui, -apple-system, sans-serif;
+  color: rgba(214, 226, 236, 0.84);
+  backdrop-filter: blur(2px);
+}
+
+.hush-guide-hide-btn,
+.hush-guide-toggle {
+  border: 1px solid rgba(96, 120, 136, 0.36);
+  background: rgba(16, 24, 31, 0.72);
+  color: rgba(198, 214, 226, 0.76);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.hush-guide-toggle {
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+.hush-guide-hide-btn:hover,
+.hush-guide-toggle:hover {
+  border-color: rgba(218, 174, 96, 0.65);
+  color: rgba(255, 236, 198, 0.94);
+}
+
+.hush-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: rgba(202, 216, 228, 0.76);
+  transition: color 0.1s ease;
+}
+
+.hush-key-row-active {
+  color: #ffe8b3;
+}
+
+.hush-key-cap {
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(102, 128, 144, 0.4);
+  background: rgba(8, 13, 18, 0.68);
+  font-size: 9.5px;
+  color: rgba(214, 226, 236, 0.86);
+  white-space: nowrap;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.hush-key-cap-active {
+  background: rgba(218, 152, 52, 0.34);
+  border-color: rgba(255, 204, 108, 0.9);
+  color: #fff6dc;
+  box-shadow: 0 0 8px rgba(255, 186, 76, 0.35);
+}
+
+.hush-touch-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  grid-template-rows: repeat(3, 34px);
+  gap: 4px;
+}
+
+.hush-touch-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid rgba(98, 126, 142, 0.5);
+  background: rgba(14, 22, 29, 0.72);
+  color: rgba(220, 234, 244, 0.88);
+  font-size: 12px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hush-touch-btn:active {
+  background: rgba(218, 152, 52, 0.36);
+  border-color: rgba(255, 204, 108, 0.85);
+}
+
+.hush-touch-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(98, 126, 142, 0.45);
+  background: rgba(14, 22, 29, 0.76);
+  color: rgba(220, 234, 244, 0.88);
+  font-size: 11px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hush-touch-action:disabled {
+  opacity: 0.4;
+}
+
+.hush-touch-action-active {
+  background: rgba(218, 152, 52, 0.34);
+  border-color: rgba(255, 204, 108, 0.9);
+  color: #fff6dc;
+}
+
+/* Subtle bottom-center toast for level intros, journal notes, and pickups */
+.hush-toast {
+  max-width: min(390px, calc(100% - 260px));
+  padding: 6px 13px;
+  border-radius: 6px;
+  border: 1px solid rgba(102, 126, 142, 0.42);
+  background: rgba(9, 14, 19, 0.78);
+  color: rgba(226, 234, 240, 0.9);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+.hush-toast-note {
+  border-color: rgba(188, 174, 138, 0.48);
+  color: rgba(238, 230, 208, 0.92);
+  font-style: italic;
+}
+
+.hush-toast-pickup {
+  border-color: rgba(226, 184, 88, 0.52);
+  color: rgba(255, 234, 176, 0.94);
+}
+
+/* Safe-area positioned HUD corners */
+.hush-safe-top-right {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  right: max(14px, env(safe-area-inset-right, 0px));
+}
+
+.hush-safe-bottom-left {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+}
+
+.hush-safe-call {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+}
+
+.hush-safe-guide {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 54px);
+}
+
+.hush-safe-left-joystick {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left, 0px));
+  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 54px);
+}
+
+.hush-safe-right-actions {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+}
+
+/* Analog virtual joystick (small push = creep, full push = walk) */
+.hush-joystick {
+  position: relative;
+  border-radius: 999px;
+  border: 2px solid rgba(102, 130, 146, 0.55);
+  background: radial-gradient(circle at 50% 50%, rgba(18, 28, 36, 0.62) 0%, rgba(8, 13, 18, 0.82) 100%);
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.72),
+    0 4px 14px rgba(0, 0, 0, 0.52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hush-joystick-creep {
+  border-color: rgba(120, 206, 202, 0.72);
+}
+
+.hush-joystick-walk {
+  border-color: rgba(246, 186, 84, 0.85);
+}
+
+.hush-joystick-ring {
+  position: absolute;
+  width: 56%;
+  height: 56%;
+  border-radius: 999px;
+  border: 1px dashed rgba(138, 198, 202, 0.36);
+  pointer-events: none;
+}
+
+.hush-joystick-knob {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(176, 202, 214, 0.58);
+  background: radial-gradient(circle at 38% 34%, rgba(92, 114, 128, 0.88) 0%, rgba(28, 38, 46, 0.96) 72%);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.68);
+  pointer-events: none;
+}
+
+.hush-joystick-label {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(226, 238, 246, 0.82);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Large mobile action buttons (>= 48px minimum) */
+.hush-mobile-btn {
+  min-width: 78px;
+  min-height: 48px;
+  padding: 8px 12px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  touch-action: manipulation;
+}
+
+.hush-mobile-btn-active {
+  border-color: rgba(126, 212, 206, 0.9);
+  color: #e6fffd;
+  box-shadow:
+    inset 0 0 12px rgba(72, 168, 162, 0.34),
+    0 4px 12px rgba(0, 0, 0, 0.68);
+}
+
+.hush-mobile-call-btn {
+  min-width: 164px;
+  min-height: 54px;
+  padding: 10px 20px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  touch-action: manipulation;
+}
+
+/* Non-blocking portrait rotate hint */
+.hush-rotate-hint {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(132, 178, 192, 0.45);
+  background: rgba(10, 16, 22, 0.88);
+  color: rgba(226, 236, 244, 0.9);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 15;
+}
+
+.hush-rotate-dismiss {
+  border: none;
+  background: transparent;
+  color: rgba(214, 226, 236, 0.72);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .stone-btn,
+  .stone-btn-sm,
+  .stone-btn-xs,
+  .stone-btn-level {
+    min-height: 48px;
+  }
+
+  .hush-overlay {
+    padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    overflow-y: auto;
+    justify-content: center;
+  }
+
+  .hush-howto-card {
+    font-size: 13px;
+    padding: 10px 12px;
+  }
+
+  .hush-toast {
+    max-width: min(320px, calc(100% - 28px));
+  }
+}
+

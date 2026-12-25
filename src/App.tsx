@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ControlsGuide } from './components/ControlsGuide';
 import { StoneButton } from './components/StoneButton';
-import { HEIGHT, LEVELS, PAGES_PER_LEVEL, WIDTH } from './game/constants';
+import { HEIGHT, LEVELS, PAGES_PER_LEVEL, STONES_PER_LEVEL, WIDTH } from './game/constants';
 import { HushEngine } from './game/engine';
-import type { EngineSnapshot } from './game/types';
+import type { ActiveKeysState, EngineSnapshot } from './game/types';
+
+const INITIAL_KEYS: ActiveKeysState = {
+  move: false,
+  creep: false,
+  call: false,
+  throwStone: false,
+  pause: false,
+};
 
 const INITIAL_SNAPSHOT: EngineSnapshot = {
   screenMode: 'mainMenu',
@@ -10,16 +19,38 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   endOutcome: 'lost',
   endHeading: 'It found you',
   endPrimaryLabel: 'Try Again',
+  currentLevel: 0,
   levelElapsed: 0,
   pagesFound: 0,
+  stonesLeft: STONES_PER_LEVEL,
+  goldenFound: false,
+  toastText: null,
+  toastKind: null,
+  toastId: 0,
+  scoreSummary: null,
   saveState: {
     unlockedLevel: 0,
     volume: 0.85,
     muted: false,
     reduceJumpscares: false,
     brightness: 1.0,
+    bestScores: LEVELS.map(() => 0),
+    bestStars: LEVELS.map(() => 0),
+    hideControlsGuide: false,
   },
 };
+
+const StarIcon: React.FC<{ filled: boolean; size?: number }> = ({ filled, size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      d="M12 2.4l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.28 6.16 20.36l1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"
+      fill={filled ? '#f5ca56' : 'rgba(20, 28, 36, 0.7)'}
+      stroke={filled ? '#ffe6a4' : 'rgba(116, 138, 152, 0.5)'}
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 function formatTime(sec: number): string {
   const whole = Math.max(0, Math.floor(sec));
@@ -36,7 +67,36 @@ export default function App() {
   const transitioningRef = useRef(false);
 
   const [snap, setSnap] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
+  const [activeKeys, setActiveKeys] = useState<ActiveKeysState>(INITIAL_KEYS);
   const [curtainActive, setCurtainActive] = useState(false);
+  const [isTouch, setIsTouch] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
+  const [rotateDismissed, setRotateDismissed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mqTouch = window.matchMedia('(pointer: coarse)');
+    const mqPortrait = window.matchMedia('(max-aspect-ratio: 1/1)');
+    const updateMedia = () => {
+      setIsTouch(mqTouch.matches);
+      setIsPortrait(mqPortrait.matches);
+    };
+    updateMedia();
+    if (typeof mqTouch.addEventListener === 'function') {
+      mqTouch.addEventListener('change', updateMedia);
+      mqPortrait.addEventListener('change', updateMedia);
+      return () => {
+        mqTouch.removeEventListener('change', updateMedia);
+        mqPortrait.removeEventListener('change', updateMedia);
+      };
+    }
+    mqTouch.addListener(updateMedia);
+    mqPortrait.addListener(updateMedia);
+    return () => {
+      mqTouch.removeListener(updateMedia);
+      mqPortrait.removeListener(updateMedia);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -52,18 +112,21 @@ export default function App() {
         if (callBtnRef.current) {
           callBtnRef.current.classList.toggle('stone-btn-cooldown', progress > 0);
         }
-      }
+      },
+      (keys) => setActiveKeys(keys)
     );
     engineRef.current = engine;
 
     const handleGlobalPointerDown = (e: PointerEvent) => {
+      // Unlock Web Audio on the very first tap/click anywhere
+      engine.unlockAudio();
       const target = e.target as HTMLElement | null;
       const btn = target?.closest('.stone-btn') as HTMLButtonElement | null;
       if (btn && !btn.disabled) {
         engine.playStoneClick();
       }
     };
-    document.addEventListener('pointerdown', handleGlobalPointerDown);
+    document.addEventListener('pointerdown', handleGlobalPointerDown, { passive: true });
 
     return () => {
       document.removeEventListener('pointerdown', handleGlobalPointerDown);
@@ -87,8 +150,21 @@ export default function App() {
     }, 300);
   }, []);
 
-  const { screenMode, settingsReturnTo, endOutcome, endHeading, endPrimaryLabel, levelElapsed, pagesFound, saveState } =
-    snap;
+  const {
+    screenMode,
+    settingsReturnTo,
+    endOutcome,
+    endHeading,
+    endPrimaryLabel,
+    levelElapsed,
+    pagesFound,
+    stonesLeft,
+    toastText,
+    toastKind,
+    toastId,
+    scoreSummary,
+    saveState,
+  } = snap;
 
   const isPlaying = screenMode === 'playing';
   const showStats = endOutcome === 'cleared' || endOutcome === 'won';
@@ -97,10 +173,28 @@ export default function App() {
     <div className="hush-stage">
       <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} className="hush-canvas" />
 
+      {/* Suggest rotating phone on portrait mobile (non-blocking) */}
+      {isTouch && isPortrait && !rotateDismissed && (
+        <div className="hush-rotate-hint" role="status">
+          <span>Rotate phone for a wider view</span>
+          <button
+            type="button"
+            className="hush-rotate-dismiss"
+            aria-label="Dismiss rotate hint"
+            onClick={(e) => {
+              e.stopPropagation();
+              setRotateDismissed(true);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* In-game HUD buttons */}
       {isPlaying && (
         <div>
-          <div className="absolute top-3 right-3.5 z-[4]">
+          <div className="hush-safe-top-right z-[4]">
             <StoneButton
               variant="sm"
               aria-label="Pause"
@@ -117,7 +211,7 @@ export default function App() {
           </div>
 
           <div
-            className="absolute left-3.5 bottom-3.5 flex items-center gap-2 py-1 pr-2.5 pl-1.5 rounded-lg border border-[#566c7c]/45 bg-[#0e151b]/84 z-[4]"
+            className="hush-safe-bottom-left flex items-center gap-2 py-1 pr-2.5 pl-1.5 rounded-lg border border-[#566c7c]/45 bg-[#0e151b]/84 z-[4]"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <StoneButton
@@ -133,44 +227,55 @@ export default function App() {
             >
               {saveState.muted ? 'Muted' : 'Sound'}
             </StoneButton>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={saveState.volume}
-              aria-label="Volume"
-              className="stone-range w-[82px]"
-              onChange={(e) => {
-                e.stopPropagation();
-                engineRef.current?.setVolume(parseFloat(e.target.value));
-              }}
-              onPointerUp={(e) => e.currentTarget.blur()}
-            />
+            {!isTouch && (
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={saveState.volume}
+                aria-label="Volume"
+                className="stone-range w-[82px]"
+                onChange={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setVolume(parseFloat(e.target.value));
+                }}
+                onPointerUp={(e) => e.currentTarget.blur()}
+              />
+            )}
           </div>
 
-          <div className="absolute right-3.5 bottom-3.5 z-[4]">
-            <button
-              ref={callBtnRef}
-              type="button"
-              aria-label="Call"
-              className="stone-btn stone-btn-call"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                e.currentTarget.blur();
-                engineRef.current?.triggerCall();
-              }}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                e.currentTarget.blur();
-              }}
+          <ControlsGuide
+            activeKeys={activeKeys}
+            hidden={saveState.hideControlsGuide}
+            stonesLeft={stonesLeft}
+            callBtnRef={callBtnRef}
+            cooldownFillRef={cooldownFillRef}
+            isTouch={isTouch}
+            onToggleHidden={() => engineRef.current?.toggleControlsGuide()}
+            onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
+            onTouchHide={(active) => engineRef.current?.setTouchCreep(active)}
+            onTouchStone={() => engineRef.current?.triggerStoneThrow()}
+            onCall={() => engineRef.current?.triggerCall()}
+          />
+
+          {toastText && (
+            <div
+              key={toastId}
+              className={`absolute left-1/2 -translate-x-1/2 ${
+                isTouch ? 'top-[62px]' : 'bottom-4'
+              } z-[4] flex justify-center w-full pointer-events-none`}
+              aria-live="polite"
             >
-              <span ref={cooldownFillRef} className="stone-cooldown-fill" style={{ transform: 'scaleX(0)' }} />
-              <span className="relative z-[1]">Call</span>
-            </button>
-          </div>
+              <div
+                className={`hush-toast${
+                  toastKind === 'note' ? ' hush-toast-note' : toastKind === 'pickup' ? ' hush-toast-pickup' : ''
+                }`}
+              >
+                {toastText}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -227,6 +332,8 @@ export default function App() {
           <div className="hush-levels-grid">
             {LEVELS.map((lvl, idx) => {
               const locked = idx > saveState.unlockedLevel;
+              const bestScore = saveState.bestScores[idx] ?? 0;
+              const bestStars = saveState.bestStars[idx] ?? 0;
               return (
                 <StoneButton
                   key={idx}
@@ -243,6 +350,18 @@ export default function App() {
                   <span className="text-[10px] font-sans tracking-[0.06em] text-[#b9cad6]/65 font-normal">
                     {locked ? 'Locked' : `${lvl.embers} Embers`}
                   </span>
+                  {!locked && bestScore > 0 && (
+                    <span className="flex flex-col items-center gap-0.5 mt-0.5">
+                      <span className="flex items-center gap-0.5">
+                        {[0, 1, 2].map((s) => (
+                          <StarIcon key={s} filled={s < bestStars} size={11} />
+                        ))}
+                      </span>
+                      <span className="text-[9.5px] font-sans text-[#f5d88e]/85 font-normal tabular-nums">
+                        Best {bestScore}
+                      </span>
+                    </span>
+                  )}
                 </StoneButton>
               );
             })}
@@ -311,8 +430,8 @@ export default function App() {
                 <circle cx="27" cy="9" r="2.2" fill="#ffc25c" />
               </svg>
               <div>
-                <strong>Escape:</strong> Collect glowing embers to fill the three door sockets, gather old pages, and
-                exit.
+                <strong>Tools &amp; Escape:</strong> Right-click or press F to toss a stone lure (3 per level), hold
+                left mouse to move, refill with oil flasks, hide in wall alcoves, and watch for rare golden embers.
               </div>
             </div>
           </div>
@@ -448,11 +567,54 @@ export default function App() {
         <div className="hush-overlay hush-overlay-solid" aria-live="polite">
           <h2 className="hush-heading">{endHeading}</h2>
           {showStats && (
-            <div className="hush-stats-box">
-              <span>Time: {formatTime(levelElapsed)}</span>
-              <span>
-                Pages found: {pagesFound} / {PAGES_PER_LEVEL}
-              </span>
+            <div className="hush-stats-box flex-col items-center gap-2 min-w-[270px]">
+              {scoreSummary && (
+                <>
+                  <div className="flex items-center gap-2">
+                    {[0, 1, 2].map((s) => (
+                      <StarIcon key={s} filled={s < scoreSummary.stars} size={22} />
+                    ))}
+                  </div>
+                  <div className="flex items-baseline gap-2.5 text-[15px] text-[#f6e4b6]">
+                    <span>Score: {scoreSummary.score}</span>
+                    {scoreSummary.isNewBest && (
+                      <span className="text-[10px] uppercase tracking-[0.08em] text-[#ffd978]">New best</span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#b9cad6]/72">Best: {scoreSummary.bestScore}</div>
+                  <div className="flex flex-col gap-1 w-full text-[12px] pt-1 border-t border-[#566c7c]/30">
+                    <div className="flex items-center justify-between gap-4">
+                      <span>
+                        Time: {formatTime(levelElapsed)} / {formatTime(scoreSummary.parTime)}
+                      </span>
+                      <StarIcon filled={scoreSummary.timeStar} size={13} />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span>
+                        Calls used: {scoreSummary.callsUsed} (max {scoreSummary.callLimit})
+                      </span>
+                      <StarIcon filled={scoreSummary.callsStar} size={13} />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span>
+                        Pages found: {pagesFound} / {PAGES_PER_LEVEL}
+                      </span>
+                      <StarIcon filled={scoreSummary.pagesStar} size={13} />
+                    </div>
+                    {scoreSummary.goldenFound && (
+                      <div className="text-[11px] text-[#f7da7c] text-center pt-0.5">Golden ember bonus +500</div>
+                    )}
+                  </div>
+                </>
+              )}
+              {!scoreSummary && (
+                <>
+                  <span>Time: {formatTime(levelElapsed)}</span>
+                  <span>
+                    Pages found: {pagesFound} / {PAGES_PER_LEVEL}
+                  </span>
+                </>
+              )}
             </div>
           )}
           <div className="flex flex-col gap-2.5 items-center w-full max-w-[240px]">

@@ -1,19 +1,35 @@
 import { HushAudio } from './audio';
 import {
+  ALCOVE_BREATH_MAX,
+  ALCOVE_COOLDOWN,
   BG_COLOR,
   CALL_COOLDOWN,
+  CALL_STAR_LIMIT,
   CREATURE_HEAR_WALK_RADIUS,
   CREATURE_PROXIMITY_FULL,
   CREATURE_PROXIMITY_MAX,
   EDGE_SHOW_DURATION,
   EMBER_GLOW_RADIUS,
   EMBER_RADIUS,
+  GOLDEN_EMBER_BONUS,
+  GOLDEN_EMBER_RADIUS,
   HEIGHT,
+  HUD_BOTTOM_RIGHT_GUARD_X,
+  HUD_BOTTOM_RIGHT_GUARD_Y,
+  JOURNAL_NOTES,
+  LEVEL_INTRO_LINES,
+  LEVEL_PAR_TIMES,
   LEVELS,
+  OIL_FLASK_RADIUS,
+  OIL_FLASK_REFILL,
   PAGES_PER_LEVEL,
   RING_MAX_RADIUS,
   RING_SPEED,
   SAVE_KEY,
+  STONE_LURE_RADIUS,
+  STONE_LURE_RING_MAX,
+  STONE_MAX_THROW_DIST,
+  STONES_PER_LEVEL,
   WIDTH,
 } from './constants';
 import {
@@ -32,7 +48,10 @@ import {
   normalizeAngleDiff,
   pointInPolygon,
 } from './geometry';
+import { renderAlcoves, renderGoldenEmber, renderOilFlasks, renderThrownStones } from './props';
 import type {
+  ActiveKeysState,
+  Alcove,
   BlackPool,
   CaveScene,
   CaveWave,
@@ -43,6 +62,7 @@ import type {
   EndOutcome,
   EngineSnapshot,
   ExitDoor,
+  GoldenEmber,
   GravelPatch,
   Hunter,
   HunterLimb,
@@ -51,24 +71,32 @@ import type {
   LooseBeam,
   MistBand,
   Obstacle,
+  OilFlask,
   PageItem,
   PlayerState,
   Ring,
   SaveState,
+  ScoreSummary,
   ScreenMode,
   SurfaceType,
+  ThrownStone,
   WaterDrop,
   WaterRipple,
   WetPrint,
 } from './types';
 
 function loadSaveState(): SaveState {
+  const zeroScores = LEVELS.map(() => 0);
+  const zeroStars = LEVELS.map(() => 0);
   const defaults: SaveState = {
     unlockedLevel: 0,
     volume: 0.85,
     muted: false,
     reduceJumpscares: false,
     brightness: 1.0,
+    bestScores: zeroScores,
+    bestStars: zeroStars,
+    hideControlsGuide: false,
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -85,6 +113,21 @@ function loadSaveState(): SaveState {
       if (typeof parsed.brightness === 'number') {
         defaults.brightness = Math.max(0.7, Math.min(1.65, parsed.brightness));
       }
+      if (Array.isArray(parsed.bestScores)) {
+        defaults.bestScores = LEVELS.map((_, i) => {
+          const val = parsed.bestScores?.[i];
+          return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.round(val) : 0;
+        });
+      }
+      if (Array.isArray(parsed.bestStars)) {
+        defaults.bestStars = LEVELS.map((_, i) => {
+          const val = parsed.bestStars?.[i];
+          return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(3, Math.round(val))) : 0;
+        });
+      }
+      if (typeof parsed.hideControlsGuide === 'boolean') {
+        defaults.hideControlsGuide = parsed.hideControlsGuide;
+      }
     }
   } catch {
     // Ignore storage read errors
@@ -97,6 +140,7 @@ export class HushEngine {
   private ctx: CanvasRenderingContext2D;
   private onStateChange: (snapshot: EngineSnapshot) => void;
   private onCooldownChange: (progress: number) => void;
+  private onKeysChange: ((keys: ActiveKeysState) => void) | null;
 
   private audio = new HushAudio();
   private environment: CaveEnvironmentRenderer;
@@ -137,14 +181,34 @@ export class HushEngine {
   private looseBeams: LooseBeam[] = [];
   private hunters: Hunter[] = [];
   private embers: Ember[] = [];
+  private goldenEmber: GoldenEmber | null = null;
+  private oilFlasks: OilFlask[] = [];
+  private alcoves: Alcove[] = [];
+  private thrownStones: ThrownStone[] = [];
   private pages: PageItem[] = [];
   private rings: Ring[] = [];
   private caveWaves: CaveWave[] = [];
 
   private embersCollected = 0;
   private pagesFound = 0;
+  private stonesLeft = STONES_PER_LEVEL;
+  private callsUsed = 0;
+  private goldenFound = false;
+  private activeAlcove: Alcove | null = null;
+  private alcoveBreath = ALCOVE_BREATH_MAX;
+  private alcoveCooldown = 0;
+  private alcoveLowPulse = 0;
+  private toastText: string | null = null;
+  private toastKind: 'intro' | 'note' | 'pickup' | null = null;
+  private toastTimer = 0;
+  private toastId = 0;
+  private scoreSummary: ScoreSummary | null = null;
   private callCooldown = 0;
   private lastReportedCooldown = -1;
+  private callPulseTimer = 0;
+  private throwPulseTimer = 0;
+  private pausePulseTimer = 0;
+  private lastKeySignature = '';
 
   private nextCreakCooldown = 1.6;
   private nextEmberCrackle = 0.3;
@@ -253,7 +317,20 @@ export class HushEngine {
 
   private keys = new Set<string>();
   private shiftHeld = false;
-  private pointer: { active: boolean; id: number | null; x: number; y: number } = {
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchCreep = false;
+  private cursorX = WIDTH / 2;
+  private cursorY = HEIGHT / 2;
+  private hasCursorPos = false;
+  private lowDetailMode = false;
+  private slowFrameCount = 0;
+  private pointer: {
+    active: boolean;
+    id: number | null;
+    x: number;
+    y: number;
+  } = {
     active: false,
     id: null,
     x: WIDTH / 2,
@@ -263,12 +340,15 @@ export class HushEngine {
   constructor(
     canvas: HTMLCanvasElement,
     onStateChange: (snapshot: EngineSnapshot) => void,
-    onCooldownChange: (progress: number) => void
+    onCooldownChange: (progress: number) => void,
+    onKeysChange?: (keys: ActiveKeysState) => void
   ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.onStateChange = onStateChange;
     this.onCooldownChange = onCooldownChange;
+    this.onKeysChange = onKeysChange ?? null;
+    this.lowDetailMode = this.detectInitialLowDetail();
 
     this.saveState = loadSaveState();
     this.environment = new CaveEnvironmentRenderer();
@@ -338,10 +418,57 @@ export class HushEngine {
       endOutcome: this.endOutcome,
       endHeading: this.endHeading,
       endPrimaryLabel: this.endPrimaryLabel,
+      currentLevel: this.currentLevel,
       levelElapsed: this.levelElapsed,
       pagesFound: this.pagesFound,
-      saveState: { ...this.saveState },
+      stonesLeft: this.stonesLeft,
+      goldenFound: this.goldenFound,
+      toastText: this.toastText,
+      toastKind: this.toastKind,
+      toastId: this.toastId,
+      scoreSummary: this.scoreSummary,
+      saveState: {
+        ...this.saveState,
+        bestScores: [...this.saveState.bestScores],
+        bestStars: [...this.saveState.bestStars],
+      },
     });
+  }
+
+  private emitKeysIfChanged(): void {
+    if (!this.onKeysChange) return;
+    const move =
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('ArrowRight') ||
+      this.keys.has('ArrowUp') ||
+      this.keys.has('ArrowDown') ||
+      this.keys.has('KeyA') ||
+      this.keys.has('KeyD') ||
+      this.keys.has('KeyW') ||
+      this.keys.has('KeyS') ||
+      this.touchMoveX !== 0 ||
+      this.touchMoveY !== 0;
+    const creep = this.shiftHeld || this.touchCreep;
+    const call = this.keys.has('Space') || this.callPulseTimer > 0;
+    const throwStone = this.throwPulseTimer > 0;
+    const pause = this.pausePulseTimer > 0;
+    const sig = `${move ? 1 : 0}${creep ? 1 : 0}${call ? 1 : 0}${throwStone ? 1 : 0}${pause ? 1 : 0}`;
+    if (sig !== this.lastKeySignature) {
+      this.lastKeySignature = sig;
+      this.onKeysChange({ move, creep, call, throwStone, pause });
+    }
+  }
+
+  private showToast(text: string, kind: 'intro' | 'note' | 'pickup', duration: number): void {
+    this.toastText = text;
+    this.toastKind = kind;
+    this.toastTimer = duration;
+    this.toastId += 1;
+    this.emitState();
+  }
+
+  private isOutsideHudCorner(x: number, y: number): boolean {
+    return !(x > WIDTH - HUD_BOTTOM_RIGHT_GUARD_X && y > HEIGHT - HUD_BOTTOM_RIGHT_GUARD_Y);
   }
 
   private emitCooldown(progress: number): void {
@@ -356,12 +483,116 @@ export class HushEngine {
     this.audio.playStoneClick(this.saveState, this.screenMode);
   }
 
-  showScreen(mode: ScreenMode): void {
-    this.screenMode = mode;
+  toggleControlsGuide(): void {
+    this.saveState.hideControlsGuide = !this.saveState.hideControlsGuide;
+    this.persistSave();
+    this.emitState();
+  }
+
+  setTouchMove(dx: number, dy: number): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, dx));
+    this.touchMoveY = Math.max(-1, Math.min(1, dy));
+    this.emitKeysIfChanged();
+  }
+
+  setTouchCreep(active: boolean): void {
+    this.touchCreep = active;
+    this.emitKeysIfChanged();
+  }
+
+  private detectInitialLowDetail(): boolean {
+    if (typeof window === 'undefined') return false;
+    const isCoarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const lowCores = typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4;
+    const lowMem = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
+    return isCoarse && (lowCores || lowMem);
+  }
+
+  unlockAudio(): void {
+    this.audio.init(this.saveState, this.screenMode);
+  }
+
+  private releaseAllInputs(): void {
     this.keys.clear();
     this.shiftHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchCreep = false;
     this.pointer.active = false;
     this.pointer.id = null;
+    this.emitKeysIfChanged();
+  }
+
+  triggerStoneThrow(targetX?: number, targetY?: number): void {
+    if (this.screenMode !== 'playing' || this.stonesLeft <= 0) return;
+
+    let tx = targetX;
+    let ty = targetY;
+    if (tx === undefined || ty === undefined) {
+      if (this.hasCursorPos && !(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)) {
+        tx = this.cursorX;
+        ty = this.cursorY;
+      } else {
+        tx = this.player.x + Math.cos(this.player.facingAngle) * 165;
+        ty = this.player.y + Math.sin(this.player.facingAngle) * 165;
+      }
+    }
+
+    const rawDx = tx - this.player.x;
+    const rawDy = ty - this.player.y;
+    const rawDist = Math.hypot(rawDx, rawDy);
+    const dirAngle = rawDist > 2 ? Math.atan2(rawDy, rawDx) : this.player.facingAngle;
+    const clampedDist = Math.max(48, Math.min(STONE_MAX_THROW_DIST, rawDist > 2 ? rawDist : 165));
+
+    const landX = Math.max(24, Math.min(WIDTH - 24, this.player.x + Math.cos(dirAngle) * clampedDist));
+    const landY = Math.max(24, Math.min(HEIGHT - 24, this.player.y + Math.sin(dirAngle) * clampedDist));
+
+    // If hiding in an alcove, tossing a stone slips it right past the lip
+    if (this.activeAlcove) {
+      this.activeAlcove = null;
+    }
+
+    this.stonesLeft -= 1;
+    this.throwPulseTimer = 0.28;
+    const duration = 0.24 + (clampedDist / STONE_MAX_THROW_DIST) * 0.28;
+    this.thrownStones.push({
+      startX: this.player.x,
+      startY: this.player.y,
+      targetX: landX,
+      targetY: landY,
+      x: this.player.x,
+      y: this.player.y,
+      age: 0,
+      duration,
+      landed: false,
+      fadeTimer: 2.6,
+    });
+    // Only turn toward throw when standing still so moving direction is never interrupted
+    if (
+      !this.pointer.active &&
+      this.touchMoveX === 0 &&
+      this.touchMoveY === 0 &&
+      !this.keys.has('ArrowLeft') &&
+      !this.keys.has('ArrowRight') &&
+      !this.keys.has('ArrowUp') &&
+      !this.keys.has('ArrowDown') &&
+      !this.keys.has('KeyA') &&
+      !this.keys.has('KeyD') &&
+      !this.keys.has('KeyW') &&
+      !this.keys.has('KeyS')
+    ) {
+      this.player.facingAngle = dirAngle;
+    }
+    this.audio.playStoneThrowWhoosh();
+    this.emitKeysIfChanged();
+    this.emitState();
+  }
+
+  showScreen(mode: ScreenMode): void {
+    this.screenMode = mode;
+    this.releaseAllInputs();
     this.audio.applyVolume(this.saveState, this.screenMode);
     this.emitState();
   }
@@ -430,6 +661,9 @@ export class HushEngine {
   triggerCall(): void {
     if (this.screenMode !== 'playing' || this.callCooldown > 0) return;
 
+    this.activeAlcove = null;
+    this.callsUsed += 1;
+    this.callPulseTimer = 0.28;
     this.callCooldown = CALL_COOLDOWN;
     this.rings.push({
       x: this.player.x,
@@ -448,6 +682,7 @@ export class HushEngine {
     });
     this.audio.playCallTone();
     this.emitCooldown(1);
+    this.emitKeysIfChanged();
 
     // Occasional close face revealed by the returning call ring (shares the 2-per-level cap)
     if (
@@ -497,6 +732,8 @@ export class HushEngine {
     if (e.code === 'Escape') {
       if (this.screenMode === 'playing') {
         e.preventDefault();
+        this.pausePulseTimer = 0.22;
+        this.emitKeysIfChanged();
         this.showScreen('paused');
         return;
       } else if (this.screenMode === 'paused') {
@@ -508,6 +745,18 @@ export class HushEngine {
 
     if (this.screenMode !== 'playing') return;
 
+    if (e.code === 'KeyH' && !e.repeat) {
+      e.preventDefault();
+      this.toggleControlsGuide();
+      return;
+    }
+
+    if (e.code === 'KeyF' && !e.repeat) {
+      e.preventDefault();
+      this.triggerStoneThrow();
+      return;
+    }
+
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key) || e.code === 'Space') {
       e.preventDefault();
     }
@@ -516,52 +765,80 @@ export class HushEngine {
     }
     this.keys.add(e.code);
     this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.emitKeysIfChanged();
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
     this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.emitKeysIfChanged();
   };
 
   private handleBlur = (): void => {
-    this.keys.clear();
-    this.shiftHeld = false;
-    this.pointer.active = false;
-    this.pointer.id = null;
+    this.releaseAllInputs();
   };
 
-  private updatePointerPosition(e: PointerEvent): void {
-    const rect = this.canvas.getBoundingClientRect();
-    this.pointer.x = (e.clientX - rect.left) * (WIDTH / rect.width);
-    this.pointer.y = (e.clientY - rect.top) * (HEIGHT / rect.height);
-  }
-
-  private handlePointerDown = (e: PointerEvent): void => {
-    if (this.screenMode !== 'playing') return;
-    e.preventDefault();
-    this.pointer.active = true;
-    this.pointer.id = e.pointerId;
-    this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    this.updatePointerPosition(e);
-    if (typeof this.canvas.setPointerCapture === 'function') {
-      try {
-        this.canvas.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore capture errors
-      }
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.releaseAllInputs();
     }
   };
 
+  private getCanvasPoint(e: { clientX: number; clientY: number }): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = rect.width || WIDTH;
+    const h = rect.height || HEIGHT;
+    return {
+      x: (e.clientX - rect.left) * (WIDTH / w),
+      y: (e.clientY - rect.top) * (HEIGHT / h),
+    };
+  }
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.unlockAudio();
+    if (this.screenMode !== 'playing') return;
+
+    const pt = this.getCanvasPoint(e);
+    this.cursorX = pt.x;
+    this.cursorY = pt.y;
+    this.hasCursorPos = true;
+
+    // Right click throws a stone toward the cursor without touching movement pointer state
+    if (e.button === 2) {
+      e.preventDefault();
+      this.triggerStoneThrow(pt.x, pt.y);
+      return;
+    }
+
+    // Left hold / canvas touch moves smoothly toward the pointer
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    this.pointer.active = true;
+    this.pointer.id = e.pointerId;
+    this.pointer.x = pt.x;
+    this.pointer.y = pt.y;
+    this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.emitKeysIfChanged();
+  };
+
   private handlePointerMove = (e: PointerEvent): void => {
+    const pt = this.getCanvasPoint(e);
+    if (e.pointerType === 'mouse') {
+      this.cursorX = pt.x;
+      this.cursorY = pt.y;
+      this.hasCursorPos = true;
+    }
     if (this.screenMode !== 'playing' || !this.pointer.active || e.pointerId !== this.pointer.id) return;
     this.shiftHeld = e.shiftKey || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    this.updatePointerPosition(e);
+    this.pointer.x = pt.x;
+    this.pointer.y = pt.y;
   };
 
   private handlePointerEnd = (e: PointerEvent): void => {
-    if (e.pointerId === this.pointer.id) {
+    if (e.pointerId === this.pointer.id || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
       this.pointer.active = false;
       this.pointer.id = null;
+      this.emitKeysIfChanged();
     }
   };
 
@@ -573,10 +850,14 @@ export class HushEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('pointerup', this.handlePointerEnd);
+    window.addEventListener('pointercancel', this.handlePointerEnd);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerup', this.handlePointerEnd);
     this.canvas.addEventListener('pointercancel', this.handlePointerEnd);
+    this.canvas.addEventListener('lostpointercapture', this.handlePointerEnd);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -584,10 +865,14 @@ export class HushEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('pointerup', this.handlePointerEnd);
+    window.removeEventListener('pointercancel', this.handlePointerEnd);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerEnd);
     this.canvas.removeEventListener('pointercancel', this.handlePointerEnd);
+    this.canvas.removeEventListener('lostpointercapture', this.handlePointerEnd);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -598,11 +883,13 @@ export class HushEngine {
     this.emberSparks.length = 0;
     this.doorDustParticles.length = 0;
 
-    for (let i = 0; i < 6; i++) {
+    const dropCount = this.lowDetailMode ? 3 : 6;
+    for (let i = 0; i < dropCount; i++) {
       this.spawnWaterDrop(true);
     }
 
-    for (let i = 0; i < 34; i++) {
+    const dustCount = this.lowDetailMode ? 14 : 34;
+    for (let i = 0; i < dustCount; i++) {
       this.dustMotes.push({
         x: Math.random() * WIDTH,
         y: Math.random() * HEIGHT,
@@ -688,6 +975,7 @@ export class HushEngine {
         const y = 44 + Math.random() * (HEIGHT - 88);
 
         if (!this.isSpotClear(x, y, EMBER_RADIUS, 16)) continue;
+        if (!this.isOutsideHudCorner(x, y)) continue;
         if (Math.hypot(x - this.player.x, y - this.player.y) < 120) continue;
         if (Math.hypot(x - this.exitDoor.x, y - this.exitDoor.y) < 85) continue;
 
@@ -716,9 +1004,9 @@ export class HushEngine {
         const fallbacks: Array<[number, number]> = [
           [130, 480],
           [670, 150],
-          [660, 480],
           [140, 150],
           [400, 500],
+          [520, 470],
         ];
         const [fx, fy] = fallbacks[i % fallbacks.length];
         this.embers.push({
@@ -735,12 +1023,14 @@ export class HushEngine {
 
   private createPages(count: number): void {
     this.pages.length = 0;
+    const notes = JOURNAL_NOTES[this.currentLevel] ?? JOURNAL_NOTES[0];
     for (let i = 0; i < count; i++) {
       let placed = false;
       for (let attempt = 0; attempt < 250; attempt++) {
         const x = 52 + Math.random() * (WIDTH - 104);
         const y = 52 + Math.random() * (HEIGHT - 104);
         if (!this.isSpotClear(x, y, 7, 14)) continue;
+        if (!this.isOutsideHudCorner(x, y)) continue;
         if (Math.hypot(x - this.player.x, y - this.player.y) < 95) continue;
 
         let tooClose = false;
@@ -758,20 +1048,118 @@ export class HushEngine {
           angle: (Math.random() - 0.5) * 1.2,
           collected: false,
           litTimer: 0,
+          noteText: notes[i % notes.length],
         });
         placed = true;
         break;
       }
       if (!placed) {
         this.pages.push({
-          x: 110 + i * 260,
+          x: 110 + i * 210,
           y: 440,
           angle: 0.2 * i,
           collected: false,
           litTimer: 0,
+          noteText: notes[i % notes.length],
         });
       }
     }
+  }
+
+  private createOilFlasks(count: number): void {
+    this.oilFlasks.length = 0;
+    for (let i = 0; i < count; i++) {
+      let placed = false;
+      for (let attempt = 0; attempt < 220; attempt++) {
+        const x = 58 + Math.random() * (WIDTH - 116);
+        const y = 58 + Math.random() * (HEIGHT - 116);
+        if (!this.isSpotClear(x, y, OIL_FLASK_RADIUS, 16)) continue;
+        if (!this.isOutsideHudCorner(x, y)) continue;
+        if (Math.hypot(x - this.player.x, y - this.player.y) < 110) continue;
+        if (this.oilFlasks.some((f) => Math.hypot(x - f.x, y - f.y) < 190)) continue;
+        if (this.embers.some((e) => Math.hypot(x - e.x, y - e.y) < 42)) continue;
+        this.oilFlasks.push({
+          x,
+          y,
+          radius: OIL_FLASK_RADIUS,
+          collected: false,
+          phase: Math.random() * Math.PI * 2,
+          litTimer: 0,
+        });
+        placed = true;
+        break;
+      }
+      if (!placed) {
+        this.oilFlasks.push({
+          x: i === 0 ? 155 : 590,
+          y: i === 0 ? 290 : 190,
+          radius: OIL_FLASK_RADIUS,
+          collected: false,
+          phase: i * 1.9,
+          litTimer: 0,
+        });
+      }
+    }
+  }
+
+  private createAlcoves(count: number): void {
+    this.alcoves.length = 0;
+    if (count <= 0) return;
+
+    const candidates: Array<{ side: 'left' | 'right'; x: number; y: number }> = [
+      { side: 'left', x: 18, y: 245 + Math.random() * 110 },
+      { side: 'right', x: WIDTH - 18, y: 175 + Math.random() * 115 },
+    ];
+    for (let i = 0; i < Math.min(count, candidates.length); i++) {
+      const c = candidates[i];
+      this.alcoves.push({
+        side: c.side,
+        x: c.x,
+        y: c.y,
+        width: 28,
+        height: 46,
+        litTimer: 0,
+      });
+    }
+  }
+
+  private createGoldenEmber(enabled: boolean): void {
+    this.goldenEmber = null;
+    if (!enabled) return;
+
+    // Place near the first hunter's patrol region for a risky reward
+    const anchor = this.hunters[0] ?? { x: WIDTH * 0.72, y: HEIGHT * 0.3 };
+    for (let attempt = 0; attempt < 260; attempt++) {
+      const dist = 54 + Math.random() * 95;
+      const ang = Math.random() * Math.PI * 2;
+      const x = Math.max(54, Math.min(WIDTH - 54, anchor.x + Math.cos(ang) * dist));
+      const y = Math.max(54, Math.min(HEIGHT - 54, anchor.y + Math.sin(ang) * dist));
+      if (!this.isSpotClear(x, y, GOLDEN_EMBER_RADIUS, 16)) continue;
+      if (!this.isOutsideHudCorner(x, y)) continue;
+      if (Math.hypot(x - this.player.x, y - this.player.y) < 165) continue;
+      if (this.embers.some((e) => Math.hypot(x - e.x, y - e.y) < 55)) continue;
+      this.goldenEmber = {
+        x,
+        y,
+        radius: GOLDEN_EMBER_RADIUS,
+        collected: false,
+        phase: Math.random() * Math.PI * 2,
+        sparkTimer: 0.12,
+        litTimer: 0,
+      };
+      return;
+    }
+
+    // Safe risky fallback away from player spawn and HUD corner
+    this.goldenEmber = {
+      x: 680,
+      y: 130,
+      radius: GOLDEN_EMBER_RADIUS,
+      collected: false,
+      phase: 0.6,
+      sparkTimer: 0.12,
+      litTimer: 0,
+    };
   }
 
   private getLimbIdealPos(hunter: Hunter, limb: HunterLimb): { x: number; y: number } {
@@ -1030,6 +1418,9 @@ export class HushEngine {
     this.createEmbers(this.levelConfig.embers);
     this.createPages(PAGES_PER_LEVEL);
     this.createHunters(this.levelConfig.hunters);
+    this.createOilFlasks(this.currentLevel === 0 ? 0 : this.currentLevel === 1 ? 1 : 2);
+    this.createAlcoves(this.currentLevel < 2 ? 0 : this.currentLevel === 2 ? 1 : 2);
+    this.createGoldenEmber(this.currentLevel >= 3);
 
     for (const p of this.blackPools) {
       p.litTimer = 0;
@@ -1038,6 +1429,15 @@ export class HushEngine {
 
     this.embersCollected = 0;
     this.pagesFound = 0;
+    this.stonesLeft = STONES_PER_LEVEL;
+    this.callsUsed = 0;
+    this.goldenFound = false;
+    this.activeAlcove = null;
+    this.alcoveBreath = ALCOVE_BREATH_MAX;
+    this.alcoveCooldown = 0;
+    this.alcoveLowPulse = 0;
+    this.scoreSummary = null;
+    this.thrownStones.length = 0;
     this.exitDoor.open = false;
     this.exitDoor.openProgress = 0;
 
@@ -1045,6 +1445,9 @@ export class HushEngine {
     this.caveWaves.length = 0;
     this.wetPrints.length = 0;
     this.callCooldown = 0;
+    this.callPulseTimer = 0;
+    this.throwPulseTimer = 0;
+    this.pausePulseTimer = 0;
     this.nextCreakCooldown = 1.6;
     this.nextEmberCrackle = 0.3;
     this.nextRockfallTimer = 10 + Math.random() * 12;
@@ -1073,10 +1476,19 @@ export class HushEngine {
     this.edgeEvent.active = false;
     this.edgeEvent.timer = 0;
 
+    this.toastText = LEVEL_INTRO_LINES[this.currentLevel] ?? null;
+    this.toastKind = this.toastText ? 'intro' : null;
+    this.toastTimer = this.toastText ? 5.2 : 0;
+    this.toastId += 1;
+
     this.keys.clear();
     this.shiftHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchCreep = false;
     this.pointer.active = false;
     this.pointer.id = null;
+    this.emitKeysIfChanged();
   }
 
   private triggerCaught(hunter: Hunter): void {
@@ -1227,7 +1639,8 @@ export class HushEngine {
             limb.wx = grip.x;
             limb.wy = grip.y;
           }
-          if (this.wetPrints.length >= 90) {
+          const maxPrints = this.lowDetailMode ? 32 : 90;
+          if (this.wetPrints.length >= maxPrints) {
             this.wetPrints.shift();
           }
           this.wetPrints.push({
@@ -1285,7 +1698,7 @@ export class HushEngine {
       hunter.litTimer = Math.max(0, hunter.litTimer - dt);
     }
 
-    if (playerMovedFast) {
+    if (playerMovedFast && !this.activeAlcove) {
       const distToPlayer = Math.hypot(this.player.x - hunter.x, this.player.y - hunter.y);
       if (distToPlayer <= CREATURE_HEAR_WALK_RADIUS) {
         this.alertHunterToSound(hunter, this.player.x, this.player.y, false);
@@ -1673,6 +2086,7 @@ export class HushEngine {
 
     if (
       spottedHunter &&
+      !this.activeAlcove &&
       this.player.screamCooldown <= 0 &&
       this.player.spotCooldown <= 0 &&
       this.player.pendingGaspTimer <= 0
@@ -1685,7 +2099,7 @@ export class HushEngine {
       this.player.pendingGaspTimer -= dt;
       if (this.player.pendingGaspTimer <= 0) {
         this.player.pendingGaspTimer = 0;
-        if (this.shiftHeld) {
+        if (this.shiftHeld || this.touchCreep || this.activeAlcove) {
           this.player.spotCooldown = 4.5;
         } else {
           this.player.screamCooldown = 15.0;
@@ -1699,7 +2113,9 @@ export class HushEngine {
       }
     }
 
-    const wantCoverMouth = this.shiftHeld && (this.player.nearness > 0.22 || this.player.pendingGaspTimer > 0);
+    const wantCoverMouth =
+      Boolean(this.activeAlcove) ||
+      ((this.shiftHeld || this.touchCreep) && (this.player.nearness > 0.22 || this.player.pendingGaspTimer > 0));
     this.player.coveringMouth += ((wantCoverMouth ? 1 : 0) - this.player.coveringMouth) * Math.min(1, dt * 14);
 
     if (this.player.nearness > 0.45) {
@@ -1988,7 +2404,24 @@ export class HushEngine {
       this.exitDoor.openProgress = Math.min(1, this.exitDoor.openProgress + dt * 0.85);
     }
 
-    this.player.lanternOil = Math.max(0.42, this.player.lanternOil - dt * 0.0085);
+    if (this.toastTimer > 0) {
+      this.toastTimer = Math.max(0, this.toastTimer - dt);
+      if (this.toastTimer === 0 && this.toastText !== null) {
+        this.toastText = null;
+        this.toastKind = null;
+        this.emitState();
+      }
+    }
+
+    if (this.callPulseTimer > 0 || this.throwPulseTimer > 0 || this.pausePulseTimer > 0) {
+      this.callPulseTimer = Math.max(0, this.callPulseTimer - dt);
+      this.throwPulseTimer = Math.max(0, this.throwPulseTimer - dt);
+      this.pausePulseTimer = Math.max(0, this.pausePulseTimer - dt);
+      this.emitKeysIfChanged();
+    }
+
+    const minOil = this.currentLevel >= 1 ? 0.34 : 0.42;
+    this.player.lanternOil = Math.max(minOil, this.player.lanternOil - dt * 0.0095);
     this.player.breathPhase += dt * (2.2 + this.player.nearness * 5.2);
 
     if (
@@ -2016,20 +2449,29 @@ export class HushEngine {
     const prevPlayerX = this.player.x;
     const prevPlayerY = this.player.y;
 
-    let vx = 0;
-    let vy = 0;
+    let keyVx = 0;
+    let keyVy = 0;
 
-    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) vx -= 1;
-    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) vx += 1;
-    if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) vy -= 1;
-    if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) vy += 1;
+    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) keyVx -= 1;
+    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) keyVx += 1;
+    if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) keyVy -= 1;
+    if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) keyVy += 1;
 
-    const currentSpeed = this.shiftHeld ? this.player.creepSpeed : this.player.speed;
+    const usingJoystick = keyVx === 0 && keyVy === 0 && (this.touchMoveX !== 0 || this.touchMoveY !== 0);
+    const joyMag = usingJoystick ? Math.min(1, Math.hypot(this.touchMoveX, this.touchMoveY)) : 0;
+    // Small joystick push creeps quietly; full push walks
+    const joyCreep = usingJoystick && joyMag < 0.62;
+    const creeping = this.shiftHeld || this.touchCreep || joyCreep;
+    const currentSpeed = creeping ? this.player.creepSpeed : this.player.speed;
 
-    if (vx !== 0 || vy !== 0) {
-      const len = Math.hypot(vx, vy);
-      this.player.x += (vx / len) * currentSpeed * dt;
-      this.player.y += (vy / len) * currentSpeed * dt;
+    if (keyVx !== 0 || keyVy !== 0) {
+      const len = Math.hypot(keyVx, keyVy);
+      this.player.x += (keyVx / len) * currentSpeed * dt;
+      this.player.y += (keyVy / len) * currentSpeed * dt;
+    } else if (usingJoystick && joyMag > 0.01) {
+      const scale = joyCreep ? Math.max(0.45, joyMag / 0.62) : 1;
+      this.player.x += (this.touchMoveX / joyMag) * currentSpeed * scale * dt;
+      this.player.y += (this.touchMoveY / joyMag) * currentSpeed * scale * dt;
     } else if (this.pointer.active) {
       const dx = this.pointer.x - this.player.x;
       const dy = this.pointer.y - this.player.y;
@@ -2053,36 +2495,80 @@ export class HushEngine {
 
     this.resolveEntityObstacleCollisions(this.player, 0);
 
+    // Alcove hiding & breath-hold timer
+    if (this.alcoveCooldown > 0) {
+      this.alcoveCooldown = Math.max(0, this.alcoveCooldown - dt);
+    }
+    let insideAlcove: Alcove | null = null;
+    for (const alcove of this.alcoves) {
+      if (
+        Math.abs(this.player.x - alcove.x) <= alcove.width * 0.55 + 4 &&
+        Math.abs(this.player.y - alcove.y) <= alcove.height * 0.52
+      ) {
+        insideAlcove = alcove;
+        break;
+      }
+    }
+    if (insideAlcove && this.alcoveCooldown <= 0 && Math.hypot(this.player.x - prevPlayerX, this.player.y - prevPlayerY) < 0.85) {
+      this.activeAlcove = insideAlcove;
+      this.alcoveBreath = Math.max(0, this.alcoveBreath - dt);
+      if (this.alcoveBreath < 1.8 && this.alcoveBreath > 0) {
+        this.alcoveLowPulse -= dt;
+        if (this.alcoveLowPulse <= 0) {
+          this.alcoveLowPulse = 0.72;
+          this.audio.playCharacterGasp();
+        }
+      }
+      if (this.alcoveBreath <= 0) {
+        // Out of breath — step out with a gasp that draws nearby hunters
+        const dir = insideAlcove.side === 'left' ? 1 : -1;
+        this.player.x = insideAlcove.x + dir * (insideAlcove.width * 0.5 + 14);
+        this.activeAlcove = null;
+        this.alcoveCooldown = ALCOVE_COOLDOWN;
+        this.audio.playCharacterGasp();
+        this.showToast('You gasped for air.', 'pickup', 2.4);
+        for (const h of this.hunters) {
+          if (Math.hypot(h.x - this.player.x, h.y - this.player.y) <= 185) {
+            this.alertHunterToSound(h, this.player.x, this.player.y, true);
+          }
+        }
+      }
+    } else {
+      this.activeAlcove = null;
+      this.alcoveBreath = Math.min(ALCOVE_BREATH_MAX, this.alcoveBreath + dt * 1.8);
+      this.alcoveLowPulse = 0;
+    }
+
     const moveDx = this.player.x - prevPlayerX;
     const moveDy = this.player.y - prevPlayerY;
     const movedDist = Math.hypot(moveDx, moveDy);
-    const playerMovedFast = !this.shiftHeld && movedDist > this.player.creepSpeed * dt * 1.15;
+    const playerMovedFast = !creeping && !this.activeAlcove && movedDist > this.player.creepSpeed * dt * 1.15;
 
     if (movedDist > 0.08) {
       const targetAngle = Math.atan2(moveDy, moveDx);
       this.player.facingAngle += normalizeAngleDiff(targetAngle, this.player.facingAngle) * Math.min(1, dt * 12);
     }
 
-    const targetCrouch = this.shiftHeld ? 1 : 0;
+    const targetCrouch = creeping || this.activeAlcove ? 1 : 0;
     this.player.crouch += (targetCrouch - this.player.crouch) * Math.min(1, dt * 12);
 
     if (movedDist > 0.05) {
       const prevWalkPhase = this.player.walkPhase;
-      const stepRate = this.shiftHeld ? 5.8 : 10.8;
+      const stepRate = creeping ? 5.8 : 10.8;
       this.player.walkPhase += dt * stepRate;
       this.player.strideActive += (1 - this.player.strideActive) * Math.min(1, dt * 10);
 
       if (Math.floor(this.player.walkPhase / Math.PI) !== Math.floor(prevWalkPhase / Math.PI)) {
         const surface = this.getPlayerSurfaceType();
-        this.audio.playBootStep(this.shiftHeld, surface);
-        this.audio.playClothRustle(this.shiftHeld);
+        this.audio.playBootStep(creeping, surface);
+        this.audio.playClothRustle(creeping);
         this.checkLooseBeamStep();
         if (surface === 'water') {
           this.waterRipples.push({
             x: this.player.x,
             y: this.player.y + 3,
             radius: 2,
-            maxRadius: this.shiftHeld ? 12 : 18,
+            maxRadius: creeping ? 12 : 18,
             age: 0,
             duration: 0.7,
             inPool: true,
@@ -2101,6 +2587,55 @@ export class HushEngine {
 
     this.updateLanternWorldPos();
 
+    // Update thrown lure stones
+    for (let i = this.thrownStones.length - 1; i >= 0; i--) {
+      const stone = this.thrownStones[i];
+      if (!stone.landed) {
+        stone.age += dt;
+        const t = Math.min(1, stone.age / stone.duration);
+        const nextX = stone.startX + (stone.targetX - stone.startX) * t;
+        const nextY = stone.startY + (stone.targetY - stone.startY) * t;
+
+        // Bounce softly off solid boulders along the path
+        let hitRock = false;
+        for (const ob of this.obstacles) {
+          if (pointInPolygon(nextX, nextY, ob.worldPoly)) {
+            hitRock = true;
+            break;
+          }
+        }
+        if (!hitRock) {
+          stone.x = nextX;
+          stone.y = nextY;
+        }
+        if (t >= 1 || hitRock) {
+          stone.landed = true;
+          this.audio.playStoneLureImpact(this.player, stone.x, stone.y);
+          this.rings.push({
+            x: stone.x,
+            y: stone.y,
+            radius: 6,
+            isLure: true,
+            hitObstacles: new Set(),
+            hitHunters: new Set(),
+            hitPools: new Set(),
+            hitPatches: new Set(),
+          });
+          for (const hunter of this.hunters) {
+            if (Math.hypot(hunter.x - stone.x, hunter.y - stone.y) <= STONE_LURE_RADIUS) {
+              this.alertHunterToSound(hunter, stone.x, stone.y, true);
+              hunter.investigateTimer = 8.0;
+            }
+          }
+        }
+      } else {
+        stone.fadeTimer -= dt;
+        if (stone.fadeTimer <= 0) {
+          this.thrownStones.splice(i, 1);
+        }
+      }
+    }
+
     for (const ember of this.embers) {
       if (ember.collected) continue;
       if (Math.hypot(this.player.x - ember.x, this.player.y - ember.y) <= this.player.radius + ember.radius + 2) {
@@ -2115,12 +2650,68 @@ export class HushEngine {
       }
     }
 
+    if (this.goldenEmber && !this.goldenEmber.collected) {
+      if (this.goldenEmber.litTimer > 0) this.goldenEmber.litTimer = Math.max(0, this.goldenEmber.litTimer - dt);
+      this.goldenEmber.sparkTimer -= dt;
+      if (this.goldenEmber.sparkTimer <= 0) {
+        this.goldenEmber.sparkTimer = 0.14 + Math.random() * 0.2;
+        this.emberSparks.push({
+          x: this.goldenEmber.x + (Math.random() - 0.5) * 8,
+          y: this.goldenEmber.y + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -20 - Math.random() * 18,
+          age: 0,
+          life: 0.7 + Math.random() * 0.45,
+          size: 0.8 + Math.random() * 0.9,
+          color: 'rgba(255, 240, 152, ',
+        });
+      }
+      if (
+        Math.hypot(this.player.x - this.goldenEmber.x, this.player.y - this.goldenEmber.y) <=
+        this.player.radius + this.goldenEmber.radius + 3
+      ) {
+        this.goldenEmber.collected = true;
+        this.goldenFound = true;
+        this.audio.playGoldenEmberPickup();
+        for (let k = 0; k < 14; k++) {
+          const ang = (k / 14) * Math.PI * 2;
+          this.emberSparks.push({
+            x: this.goldenEmber.x,
+            y: this.goldenEmber.y,
+            vx: Math.cos(ang) * (24 + Math.random() * 28),
+            vy: Math.sin(ang) * (24 + Math.random() * 28),
+            age: 0,
+            life: 0.75 + Math.random() * 0.35,
+            size: 1.0 + Math.random() * 1.1,
+            color: 'rgba(255, 242, 168, ',
+          });
+        }
+        this.showToast(`Golden ember found (+${GOLDEN_EMBER_BONUS}).`, 'pickup', 3.4);
+      }
+    }
+
+    for (const flask of this.oilFlasks) {
+      if (flask.collected) continue;
+      if (flask.litTimer > 0) flask.litTimer = Math.max(0, flask.litTimer - dt);
+      if (Math.hypot(this.player.x - flask.x, this.player.y - flask.y) <= this.player.radius + flask.radius + 3) {
+        flask.collected = true;
+        this.player.lanternOil = Math.min(1.0, this.player.lanternOil + OIL_FLASK_REFILL);
+        this.audio.playOilRefill();
+        this.showToast('Lantern refilled.', 'pickup', 2.6);
+      }
+    }
+
+    for (const alcove of this.alcoves) {
+      if (alcove.litTimer > 0) alcove.litTimer = Math.max(0, alcove.litTimer - dt);
+    }
+
     for (const p of this.pages) {
       if (p.collected) continue;
       if (Math.hypot(this.player.x - p.x, this.player.y - p.y) <= this.player.radius + 9) {
         p.collected = true;
         this.pagesFound += 1;
         this.audio.playClothRustle(true);
+        this.showToast(p.noteText, 'note', 5.2);
       }
       if (p.litTimer > 0) p.litTimer = Math.max(0, p.litTimer - dt);
     }
@@ -2131,11 +2722,57 @@ export class HushEngine {
       this.player.y <= this.exitDoor.y + this.exitDoor.height / 2 + this.player.radius
     ) {
       this.edgeEvent.active = false;
+      const parTime = LEVEL_PAR_TIMES[this.currentLevel] ?? 90;
+      const timeStar = this.levelElapsed <= parTime;
+      const callsStar = this.callsUsed <= CALL_STAR_LIMIT;
+      const pagesStar = this.pagesFound >= PAGES_PER_LEVEL;
+      const stars = (timeStar ? 1 : 0) + (callsStar ? 1 : 0) + (pagesStar ? 1 : 0);
+      const score =
+        1000 +
+        Math.max(0, Math.round((parTime * 1.8 - this.levelElapsed) * 10)) +
+        Math.max(0, (5 - this.callsUsed) * 120) +
+        this.pagesFound * 250 +
+        (this.goldenFound ? GOLDEN_EMBER_BONUS : 0);
+
+      const prevBest = this.saveState.bestScores[this.currentLevel] ?? 0;
+      const prevStars = this.saveState.bestStars[this.currentLevel] ?? 0;
+      const isNewBest = score > prevBest;
+      let changedSave = false;
+
+      if (isNewBest) {
+        this.saveState.bestScores[this.currentLevel] = score;
+        changedSave = true;
+      }
+      if (stars > prevStars) {
+        this.saveState.bestStars[this.currentLevel] = stars;
+        changedSave = true;
+      }
+      if (this.currentLevel < LEVELS.length - 1 && this.saveState.unlockedLevel < this.currentLevel + 1) {
+        this.saveState.unlockedLevel = this.currentLevel + 1;
+        changedSave = true;
+      }
+      if (changedSave) {
+        this.persistSave();
+      }
+
+      this.scoreSummary = {
+        score,
+        bestScore: Math.max(prevBest, score),
+        isNewBest,
+        stars,
+        timeStar,
+        callsStar,
+        pagesStar,
+        callsUsed: this.callsUsed,
+        callLimit: CALL_STAR_LIMIT,
+        parTime,
+        goldenFound: this.goldenFound,
+      };
+      this.toastText = null;
+      this.toastKind = null;
+      this.toastTimer = 0;
+
       if (this.currentLevel < LEVELS.length - 1) {
-        if (this.saveState.unlockedLevel < this.currentLevel + 1) {
-          this.saveState.unlockedLevel = this.currentLevel + 1;
-          this.persistSave();
-        }
         this.showEndScreen('cleared', `Level ${this.currentLevel + 1} complete`, 'Continue');
       } else {
         this.showEndScreen('won', 'You made it out', 'Continue');
@@ -2192,6 +2829,32 @@ export class HushEngine {
           }
         }
 
+        for (const f of this.oilFlasks) {
+          if (f.collected || ring.hitPatches.has(f)) continue;
+          if (ring.radius >= Math.max(0, Math.hypot(f.x - ring.x, f.y - ring.y) - 8)) {
+            ring.hitPatches.add(f);
+            f.litTimer = fadeDur;
+          }
+        }
+
+        for (const a of this.alcoves) {
+          if (ring.hitPatches.has(a)) continue;
+          if (ring.radius >= Math.max(0, Math.hypot(a.x - ring.x, a.y - ring.y) - 18)) {
+            ring.hitPatches.add(a);
+            a.litTimer = fadeDur;
+          }
+        }
+
+        if (this.goldenEmber && !this.goldenEmber.collected && !ring.hitPatches.has(this.goldenEmber)) {
+          if (
+            ring.radius >=
+            Math.max(0, Math.hypot(this.goldenEmber.x - ring.x, this.goldenEmber.y - ring.y) - 8)
+          ) {
+            ring.hitPatches.add(this.goldenEmber);
+            this.goldenEmber.litTimer = fadeDur;
+          }
+        }
+
         for (const pool of this.blackPools) {
           if (ring.hitPools.has(pool)) continue;
           const distToPool = Math.hypot(pool.x - ring.x, pool.y - ring.y);
@@ -2229,14 +2892,18 @@ export class HushEngine {
         }
       }
 
-      if (ring.radius >= (ring.isMimic ? 240 : RING_MAX_RADIUS)) {
+      const maxRingR = ring.isMimic ? 240 : ring.isLure ? STONE_LURE_RING_MAX : RING_MAX_RADIUS;
+      if (ring.radius >= maxRingR) {
         this.rings.splice(i, 1);
       }
     }
 
     for (const hunter of this.hunters) {
       this.updateHunter(hunter, dt, playerMovedFast);
-      if (Math.hypot(this.player.x - hunter.x, this.player.y - hunter.y) <= this.player.radius + hunter.radius) {
+      if (
+        !this.activeAlcove &&
+        Math.hypot(this.player.x - hunter.x, this.player.y - hunter.y) <= this.player.radius + hunter.radius
+      ) {
         this.triggerCaught(hunter);
         return;
       }
@@ -2287,7 +2954,8 @@ export class HushEngine {
       oilScale,
       this.visualTime,
       this.caveWaves,
-      this.levelConfig.fadeDuration
+      this.levelConfig.fadeDuration,
+      this.lowDetailMode
     );
   }
 
@@ -2380,7 +3048,8 @@ export class HushEngine {
       this.embers,
       lanternPos,
       oilScale,
-      this.levelConfig.fadeDuration
+      this.levelConfig.fadeDuration,
+      this.lowDetailMode
     );
   }
 
@@ -2593,7 +3262,7 @@ export class HushEngine {
 
     for (const s of this.emberSparks) {
       const a = Math.max(0, 1 - s.age / s.life) * 0.88;
-      ctx.fillStyle = `rgba(255, 204, 102, ${a.toFixed(4)})`;
+      ctx.fillStyle = `${s.color ?? 'rgba(255, 204, 102, '}${a.toFixed(4)})`;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
       ctx.fill();
@@ -2614,11 +3283,53 @@ export class HushEngine {
       }
     }
 
-    ctx.fillStyle = 'rgba(215, 226, 236, 0.44)';
+    if (this.goldenEmber) {
+      const gx = 20 + this.levelConfig.embers * 13 + 6;
+      ctx.save();
+      ctx.translate(gx, 20);
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.lineTo(3.5, 0);
+      ctx.lineTo(0, 4);
+      ctx.lineTo(-3.5, 0);
+      ctx.closePath();
+      if (this.goldenFound) {
+        ctx.fillStyle = 'rgba(252, 224, 118, 0.94)';
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(252, 224, 118, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.fillStyle = 'rgba(215, 226, 236, 0.48)';
     ctx.font = '11px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`Pages ${this.pagesFound}/${PAGES_PER_LEVEL}`, 17, 37);
 
+    // Compact stone pips right under Pages label
+    for (let i = 0; i < STONES_PER_LEVEL; i++) {
+      const sx = 21 + i * 11;
+      const sy = 50;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 3.2, 2.3, 0.2, 0, Math.PI * 2);
+      if (i < this.stonesLeft) {
+        ctx.fillStyle = 'rgba(176, 192, 204, 0.8)';
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(140, 158, 172, 0.28)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = 'rgba(205, 218, 228, 0.42)';
+    ctx.font = '10px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Stones ${this.stonesLeft}/${STONES_PER_LEVEL}`, 53, 53);
+
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(215, 226, 236, 0.44)';
     ctx.textAlign = 'right';
     ctx.fillText(`Level ${this.currentLevel + 1}/${LEVELS.length}`, WIDTH - 108, 30);
   }
@@ -3146,7 +3857,20 @@ export class HushEngine {
     }
     this.renderObstacles(lanternPos, oilScale);
     this.renderExitDoor(lanternPos, oilScale);
+    renderAlcoves(
+      ctx,
+      this.alcoves,
+      this.activeAlcove,
+      this.alcoveBreath,
+      this.alcoveCooldown,
+      lanternPos,
+      oilScale,
+      this.visualTime,
+      this.levelConfig.fadeDuration
+    );
     this.renderPages(lanternPos, oilScale);
+    renderOilFlasks(ctx, this.oilFlasks, lanternPos, oilScale, this.visualTime, this.levelConfig.fadeDuration);
+    renderGoldenEmber(ctx, this.goldenEmber, lanternPos, oilScale, this.visualTime, this.levelConfig.fadeDuration);
     this.renderEmbersAndHud();
 
     for (const hunter of this.hunters) {
@@ -3154,19 +3878,22 @@ export class HushEngine {
     }
 
     for (const ring of this.rings) {
-      const maxR = ring.isMimic ? 240 : RING_MAX_RADIUS;
+      const maxR = ring.isMimic ? 240 : ring.isLure ? STONE_LURE_RING_MAX : RING_MAX_RADIUS;
       const t = ring.radius / maxR;
-      const alpha = Math.max(0, 1 - t) * (ring.isMimic ? 0.28 : 0.45);
+      const alpha = Math.max(0, 1 - t) * (ring.isMimic ? 0.28 : ring.isLure ? 0.56 : 0.45);
 
       ctx.strokeStyle = ring.isMimic
         ? `rgba(176, 128, 128, ${alpha.toFixed(4)})`
-        : `rgba(145, 210, 210, ${alpha.toFixed(4)})`;
-      ctx.lineWidth = ring.isMimic ? 1.15 : 1.5;
+        : ring.isLure
+          ? `rgba(218, 208, 186, ${alpha.toFixed(4)})`
+          : `rgba(145, 210, 210, ${alpha.toFixed(4)})`;
+      ctx.lineWidth = ring.isMimic ? 1.15 : ring.isLure ? 1.8 : 1.5;
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
 
+    renderThrownStones(ctx, this.thrownStones);
     this.renderWaterDropsAndRipples(lanternPos, oilScale);
     this.renderDriftingDust(lanternPos, oilScale);
     this.renderPlayer(flicker, oilScale);
@@ -3189,8 +3916,21 @@ export class HushEngine {
 
   private loop = (now: number): void => {
     if (this.destroyed) return;
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const rawDt = (now - this.lastTime) / 1000;
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.lastTime = now;
+
+    // Auto-lower particle and shadow detail on slow phones
+    if (!this.lowDetailMode && this.screenMode === 'playing' && rawDt > 0.032) {
+      this.slowFrameCount += 1;
+      if (this.slowFrameCount >= 24) {
+        this.lowDetailMode = true;
+        if (this.dustMotes.length > 14) this.dustMotes.length = 14;
+        if (this.waterDrops.length > 3) this.waterDrops.length = 3;
+      }
+    } else if (this.slowFrameCount > 0 && rawDt < 0.022) {
+      this.slowFrameCount -= 1;
+    }
 
     this.update(dt);
     this.render();

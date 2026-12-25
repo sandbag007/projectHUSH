@@ -28,6 +28,9 @@ export interface SaveState {
   muted: boolean;
   reduceJumpscares: boolean;
   brightness: number;
+  bestScores: number[];
+  bestStars: number[];
+  hideControlsGuide: boolean;
 }
 
 export interface Point2D {
@@ -135,6 +138,7 @@ export interface EmberSpark {
   age: number;
   life: number;
   size: number;
+  color?: string;
 }
 
 export interface DoorDustParticle {
@@ -217,12 +221,54 @@ export interface Ember {
   sparkTimer: number;
 }
 
+export interface GoldenEmber {
+  x: number;
+  y: number;
+  radius: number;
+  collected: boolean;
+  phase: number;
+  sparkTimer: number;
+  litTimer: number;
+}
+
+export interface OilFlask {
+  x: number;
+  y: number;
+  radius: number;
+  collected: boolean;
+  phase: number;
+  litTimer: number;
+}
+
+export interface Alcove {
+  side: 'left' | 'right';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  litTimer: number;
+}
+
+export interface ThrownStone {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  x: number;
+  y: number;
+  age: number;
+  duration: number;
+  landed: boolean;
+  fadeTimer: number;
+}
+
 export interface PageItem {
   x: number;
   y: number;
   angle: number;
   collected: boolean;
   litTimer: number;
+  noteText: string;
 }
 
 export interface HunterLimb {
@@ -287,10 +333,11 @@ export interface Ring {
   y: number;
   radius: number;
   isMimic?: boolean;
+  isLure?: boolean;
   hitObstacles: Set<Obstacle>;
   hitHunters: Set<Hunter>;
   hitPools: Set<BlackPool>;
-  hitPatches: Set<PageItem | GravelPatch | LooseBeam>;
+  hitPatches: Set<PageItem | GravelPatch | LooseBeam | OilFlask | GoldenEmber | Alcove>;
 }
 
 export interface CaveWave {
@@ -300,13 +347,42 @@ export interface CaveWave {
   age: number;
 }
 
+export interface ActiveKeysState {
+  move: boolean;
+  creep: boolean;
+  call: boolean;
+  throwStone: boolean;
+  pause: boolean;
+}
+
+export interface ScoreSummary {
+  score: number;
+  bestScore: number;
+  isNewBest: boolean;
+  stars: number;
+  timeStar: boolean;
+  callsStar: boolean;
+  pagesStar: boolean;
+  callsUsed: number;
+  callLimit: number;
+  parTime: number;
+  goldenFound: boolean;
+}
+
 export interface EngineSnapshot {
   screenMode: ScreenMode;
   settingsReturnTo: ScreenMode;
   endOutcome: EndOutcome;
   endHeading: string;
   endPrimaryLabel: string;
+  currentLevel: number;
   levelElapsed: number;
   pagesFound: number;
+  stonesLeft: number;
+  goldenFound: boolean;
+  toastText: string | null;
+  toastKind: 'intro' | 'note' | 'pickup' | null;
+  toastId: number;
+  scoreSummary: ScoreSummary | null;
   saveState: SaveState;
 }

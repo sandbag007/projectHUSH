@@ -1079,7 +1079,8 @@ export class CaveEnvironmentRenderer {
     oilScale: number,
     visualTime: number,
     caveWaves: CaveWave[],
-    fadeDuration: number
+    fadeDuration: number,
+    lowDetail = false
   ): void {
     // 1. Ambient dark floor base so rough stone subtly emerges near lantern
     ctx.save();
@@ -1112,16 +1113,18 @@ export class CaveEnvironmentRenderer {
     // 3. Distant parallax cave rock layers
     this.drawParallaxLayers(ctx, false, playerX, playerY);
 
-    // 4. Soft bioluminescent fungus ambient glow
-    for (const f of this.caveScene.fungusSites) {
-      const pulse = 0.8 + Math.sin(visualTime * 1.4 + f.phase) * 0.2;
-      const g = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, 28 * pulse);
-      g.addColorStop(0, 'rgba(48, 178, 162, 0.095)');
-      g.addColorStop(1, 'rgba(48, 178, 162, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, 28 * pulse, 0, Math.PI * 2);
-      ctx.fill();
+    // 4. Soft bioluminescent fungus ambient glow (skipped in low-detail mode)
+    if (!lowDetail) {
+      for (const f of this.caveScene.fungusSites) {
+        const pulse = 0.8 + Math.sin(visualTime * 1.4 + f.phase) * 0.2;
+        const g = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, 28 * pulse);
+        g.addColorStop(0, 'rgba(48, 178, 162, 0.095)');
+        g.addColorStop(1, 'rgba(48, 178, 162, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, 28 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 5. Sonar call wave reveal over both rock floor and layered walls
@@ -1585,7 +1588,8 @@ export class CaveEnvironmentRenderer {
     embers: Ember[],
     lanternPos: Point2D,
     oilScale: number,
-    fadeDuration: number
+    fadeDuration: number,
+    lowDetail = false
   ): void {
     const items = obstacles.map((ob) => {
       const callAlpha = ob.litTimer / fadeDuration;
@@ -1617,27 +1621,29 @@ export class CaveEnvironmentRenderer {
       };
     });
 
-    // Pass 1: Soft directional cast shadows moving with lantern / ember
-    for (const item of items) {
-      if (item.totalAlpha <= 0.01) continue;
-      if (item.lanternAlpha >= item.emberAlpha && item.totalAlpha > 0.02) {
-        this.renderSoftPolygonShadow(
-          ctx,
-          item.ob,
-          lanternPos.x,
-          lanternPos.y,
-          Math.max(item.lanternAlpha, item.callAlpha * 0.85),
-          94 * oilScale
-        );
-      } else if (item.nearestEmber) {
-        this.renderSoftPolygonShadow(
-          ctx,
-          item.ob,
-          item.nearestEmber.x,
-          item.nearestEmber.y,
-          item.emberAlpha * 0.85,
-          62
-        );
+    // Pass 1: Soft directional cast shadows moving with lantern / ember (simplified on slow phones)
+    if (!lowDetail) {
+      for (const item of items) {
+        if (item.totalAlpha <= 0.01) continue;
+        if (item.lanternAlpha >= item.emberAlpha && item.totalAlpha > 0.02) {
+          this.renderSoftPolygonShadow(
+            ctx,
+            item.ob,
+            lanternPos.x,
+            lanternPos.y,
+            Math.max(item.lanternAlpha, item.callAlpha * 0.85),
+            94 * oilScale
+          );
+        } else if (item.nearestEmber) {
+          this.renderSoftPolygonShadow(
+            ctx,
+            item.ob,
+            item.nearestEmber.x,
+            item.nearestEmber.y,
+            item.emberAlpha * 0.85,
+            62
+          );
+        }
       }
     }
 

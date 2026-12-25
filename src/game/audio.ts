@@ -1353,6 +1353,121 @@ export class HushAudio {
     noise.stop(now + dur + 0.02);
   }
 
+  playStoneThrowWhoosh(): void {
+    if (!this.ctx || !this.gameplayBus || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.exponentialRampToValueAtTime(1480, now + 0.085);
+    filter.Q.value = 1.6;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.06, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+    noise.connect(filter);
+    filter.connect(g);
+    g.connect(this.gameplayBus);
+    noise.start(now);
+    noise.stop(now + 0.12);
+  }
+
+  playStoneLureImpact(player: PlayerState, sx: number, sy: number): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const dest = this.createSpatialTarget(player, sx, sy, 620, true);
+    if (!dest) return;
+
+    const now = this.ctx.currentTime;
+    const strikes = [
+      { t: 0, gain: 0.24, freq: 1120 },
+      { t: 0.095, gain: 0.11, freq: 1460 },
+      { t: 0.17, gain: 0.055, freq: 1760 },
+    ];
+    for (const s of strikes) {
+      const start = now + s.t;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(s.freq, start);
+      osc.frequency.exponentialRampToValueAtTime(s.freq * 0.48, start + 0.036);
+
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.0001, start);
+      og.gain.linearRampToValueAtTime(s.gain, start + 0.002);
+      og.gain.exponentialRampToValueAtTime(0.0001, start + 0.045);
+
+      osc.connect(og);
+      og.connect(dest);
+      osc.start(start);
+      osc.stop(start + 0.05);
+
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1850 + Math.random() * 450;
+      bp.Q.value = 3.2;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, start);
+      ng.gain.linearRampToValueAtTime(s.gain * 0.8, start + 0.002);
+      ng.gain.exponentialRampToValueAtTime(0.0001, start + 0.028);
+
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(dest);
+      n.start(start);
+      n.stop(start + 0.032);
+    }
+  }
+
+  playOilRefill(): void {
+    if (!this.ctx || !this.gameplayBus) return;
+    const now = this.ctx.currentTime;
+    const notes = [
+      { t: 0, f0: 520, f1: 760, g: 0.08, dur: 0.075 },
+      { t: 0.085, f0: 660, f1: 980, g: 0.07, dur: 0.09 },
+      { t: 0.175, f0: 840, f1: 1180, g: 0.055, dur: 0.11 },
+    ];
+    for (const n of notes) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.f0, now + n.t);
+      osc.frequency.exponentialRampToValueAtTime(n.f1, now + n.t + n.dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now + n.t);
+      g.gain.linearRampToValueAtTime(n.g, now + n.t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.dur + 0.02);
+      osc.connect(g);
+      g.connect(this.gameplayBus);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.dur + 0.03);
+    }
+  }
+
+  playGoldenEmberPickup(): void {
+    if (!this.ctx || !this.gameplayBus) return;
+    const now = this.ctx.currentTime;
+    const freqs = [587.3, 880, 1174.7];
+    for (let i = 0; i < freqs.length; i++) {
+      const start = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], start);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(0.085 - i * 0.015, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.72);
+      osc.connect(g);
+      g.connect(this.gameplayBus);
+      osc.start(start);
+      osc.stop(start + 0.76);
+    }
+  }
+
   update(
     screenMode: ScreenMode,
     player: PlayerState,
