@@ -6,11 +6,14 @@ export const BG_COLOR = '#04070a';
 export const SAVE_KEY = 'hush_save_v1';
 
 export const LEVELS: LevelConfig[] = [
-  { hunters: 1, embers: 3, rocks: 18, hunterSpeed: 80, fadeDuration: 2.2 },
-  { hunters: 1, embers: 4, rocks: 22, hunterSpeed: 90, fadeDuration: 1.9 },
-  { hunters: 2, embers: 4, rocks: 24, hunterSpeed: 98, fadeDuration: 1.65 },
-  { hunters: 2, embers: 5, rocks: 26, hunterSpeed: 108, fadeDuration: 1.4 },
-  { hunters: 3, embers: 5, rocks: 28, hunterSpeed: 118, fadeDuration: 1.2 },
+  { hunters: 1, embers: 3, rocks: 18, hunterSpeed: 80, fadeDuration: 2.2, title: 'The first hollow' },
+  { hunters: 1, embers: 4, rocks: 22, hunterSpeed: 90, fadeDuration: 1.9, title: 'Cold spring' },
+  { hunters: 2, embers: 4, rocks: 24, hunterSpeed: 98, fadeDuration: 1.65, title: 'The narrow cut' },
+  { hunters: 2, embers: 5, rocks: 26, hunterSpeed: 108, fadeDuration: 1.4, title: 'Twin echoes' },
+  { hunters: 3, embers: 5, rocks: 28, hunterSpeed: 118, fadeDuration: 1.2, title: 'Deepest chamber' },
+  { hunters: 2, embers: 5, rocks: 22, hunterSpeed: 108, fadeDuration: 1.45, title: 'The flooded tunnel', mechanic: 'flooded' },
+  { hunters: 3, embers: 5, rocks: 24, hunterSpeed: 112, fadeDuration: 1.35, title: 'The bone nest', mechanic: 'boneNest' },
+  { hunters: 3, embers: 6, rocks: 22, hunterSpeed: 120, fadeDuration: 1.2, title: 'The collapse', mechanic: 'collapse' },
 ];
 
 export const PAGES_PER_LEVEL = 3;
@@ -52,18 +55,21 @@ export const GOLDEN_EMBER_RADIUS = 7.5;
 export const GOLDEN_EMBER_BONUS = 500;
 
 export const CALL_STAR_LIMIT = 3;
-export const LEVEL_PAR_TIMES = [55, 67, 79, 91, 103] as const;
+export const LEVEL_PAR_TIMES = [55, 67, 79, 91, 103, 112, 122, 134] as const;
 
 // Bottom-right controls guide + Call button safe zone so spawns never land beneath UI
 export const HUD_BOTTOM_RIGHT_GUARD_X = 204;
 export const HUD_BOTTOM_RIGHT_GUARD_Y = 204;
 
 export const LEVEL_INTRO_LINES: readonly string[] = [
-  'New: Stones — click to toss a lure (3 per level).',
+  'New: Stones — right-click or F to toss a lure (3 per level).',
   'New: Oil flask — walk over one to refill the lantern.',
   'New: Alcove — step into the wall recess to hold your breath.',
   'New: Golden ember — a rare bonus burns near the hunt.',
   'Deepest chamber — every tool is yours. Listen before moving.',
+  'The flooded tunnel — splashing carries far. Creep through the water.',
+  'The bone nest — stepping on loose bones wakes what sleeps here.',
+  'The collapse — dust warns where falling rock will seal the path.',
 ];
 
 export const JOURNAL_NOTES: readonly (readonly string[])[] = [
@@ -91,5 +97,20 @@ export const JOURNAL_NOTES: readonly (readonly string[])[] = [
     'Day 14 — The door sockets take the orange stone. Nothing else.',
     'Day 15 — Three shapes move behind the far mist now.',
     'Day 16 — If you read this, keep the lantern low and climb.',
+  ],
+  [
+    'Day 17 — The lower tunnel lies ankle-deep in black runoff.',
+    'Day 18 — A hurried splash rang off every wall in the dark.',
+    'Day 19 — Slow boots barely stir the surface. Slide, do not stomp.',
+  ],
+  [
+    'Day 20 — Pale ribs ring the dry hollow where it rests curled up.',
+    'Day 21 — One snapped splinter woke the whole chamber at once.',
+    'Day 22 — Watch the lantern pool before every step.',
+  ],
+  [
+    'Day 23 — The vault groans whenever the chase picks up speed.',
+    'Day 24 — Falling dust marks the exact spot a slab comes down.',
+    'Day 25 — Sunlight filters near the upper door. Keep moving.',
   ],
 ];

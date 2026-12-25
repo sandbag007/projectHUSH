@@ -855,8 +855,10 @@ export class CaveEnvironmentRenderer {
     return { layers, stalactiteDrops, fungusSites };
   }
 
-  precacheObstacles(obstacles: Obstacle[]): void {
-    this.obstacleSprites.clear();
+  precacheObstacles(obstacles: Obstacle[], clearExisting = true): void {
+    if (clearExisting) {
+      this.obstacleSprites.clear();
+    }
 
     for (let idx = 0; idx < obstacles.length; idx++) {
       const ob = obstacles[idx];

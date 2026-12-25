@@ -5,12 +5,14 @@ export class HushAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private gameplayBus: GainNode | null = null;
+  private caughtBus: GainNode | null = null;
   private ambientGain: GainNode | null = null;
   private echoInput: GainNode | null = null;
   private droneGain: GainNode | null = null;
   private droneFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private nextBeatTime = 0;
+  private caughtActiveUntil = 0;
   private occlusionResolver: ((px: number, py: number, sx: number, sy: number) => number) | null = null;
 
   setOcclusionResolver(fn: (px: number, py: number, sx: number, sy: number) => number): void {
@@ -25,13 +27,21 @@ export class HushAudio {
 
       if (!this.ctx) {
         const ctxAudio = new AudioCtx();
+        const limiter = ctxAudio.createDynamicsCompressor();
+        limiter.threshold.value = -8;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.12;
+        limiter.connect(ctxAudio.destination);
+
         const compressor = ctxAudio.createDynamicsCompressor();
         compressor.threshold.value = -14;
         compressor.knee.value = 18;
         compressor.ratio.value = 6;
         compressor.attack.value = 0.005;
         compressor.release.value = 0.15;
-        compressor.connect(ctxAudio.destination);
+        compressor.connect(limiter);
 
         const master = ctxAudio.createGain();
         master.gain.value = saveState.muted ? 0 : saveState.volume;
@@ -40,6 +50,10 @@ export class HushAudio {
         const gameplayBus = ctxAudio.createGain();
         gameplayBus.gain.value = 0;
         gameplayBus.connect(master);
+
+        const caughtBus = ctxAudio.createGain();
+        caughtBus.gain.value = 1;
+        caughtBus.connect(master);
 
         const echoInput = ctxAudio.createGain();
         echoInput.gain.value = 0.55;
@@ -102,6 +116,7 @@ export class HushAudio {
         this.ctx = ctxAudio;
         this.masterGain = master;
         this.gameplayBus = gameplayBus;
+        this.caughtBus = caughtBus;
         this.ambientGain = ambientGain;
         this.echoInput = echoInput;
         this.droneGain = droneGain;
@@ -1468,6 +1483,224 @@ export class HushAudio {
     }
   }
 
+  playCaughtSequence(reduceJumpscares: boolean): void {
+    if (!this.ctx || !this.caughtBus || !this.gameplayBus || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = reduceJumpscares ? 0.42 : 0.88;
+    const out = this.caughtBus;
+
+    this.caughtActiveUntil = now + 4.35;
+
+    // 1. Cut ALL game sound out completely for 0.5 seconds
+    this.gameplayBus.gain.cancelScheduledValues(now);
+    this.gameplayBus.gain.setValueAtTime(Math.max(0.0001, this.gameplayBus.gain.value), now);
+    this.gameplayBus.gain.linearRampToValueAtTime(0.0001, now + 0.02);
+
+    // Master soften envelope (highs trimmed when Reduce Jumpscares is on)
+    const safetyFilter = ctx.createBiquadFilter();
+    safetyFilter.type = 'lowpass';
+    safetyFilter.frequency.value = reduceJumpscares ? 1450 : 4800;
+    safetyFilter.Q.value = 0.7;
+    safetyFilter.connect(out);
+
+    // 2. Wet breath right beside the explorer (t = 0.50s .. 1.05s)
+    {
+      const start = now + 0.5;
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) {
+        panner.pan.setValueAtTime(-0.82, start);
+        panner.connect(safetyFilter);
+      }
+      const dest: AudioNode = panner ?? safetyFilter;
+
+      const breathSrc = ctx.createBufferSource();
+      breathSrc.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(640, start);
+      bp.frequency.linearRampToValueAtTime(1180, start + 0.24);
+      bp.frequency.exponentialRampToValueAtTime(420, start + 0.52);
+      bp.Q.value = 2.6;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(0.28 * scale, start + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.54);
+
+      breathSrc.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      breathSrc.start(start);
+      breathSrc.stop(start + 0.56);
+
+      // Damp mouth click at end of breath
+      const click = ctx.createOscillator();
+      click.type = 'sine';
+      click.frequency.setValueAtTime(920, start + 0.36);
+      click.frequency.exponentialRampToValueAtTime(240, start + 0.4);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, start + 0.36);
+      cg.gain.linearRampToValueAtTime(0.11 * scale, start + 0.366);
+      cg.gain.exponentialRampToValueAtTime(0.0001, start + 0.41);
+      click.connect(cg);
+      cg.connect(dest);
+      click.start(start + 0.36);
+      click.stop(start + 0.42);
+    }
+
+    // 3a. Deep boom (t = 1.08s)
+    {
+      const start = now + 1.08;
+      const boom = ctx.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(96, start);
+      boom.frequency.exponentialRampToValueAtTime(28, start + 0.58);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.0001, start);
+      bg.gain.linearRampToValueAtTime(0.62 * scale, start + 0.018);
+      bg.gain.exponentialRampToValueAtTime(0.0001, start + 0.68);
+      boom.connect(bg);
+      bg.connect(safetyFilter);
+      boom.start(start);
+      boom.stop(start + 0.72);
+    }
+
+    // 3b. Layered screech with scraping claws (t = 1.15s .. 2.02s)
+    {
+      const start = now + 1.15;
+      const dur = 0.86;
+      const screechGain = ctx.createGain();
+      screechGain.gain.setValueAtTime(0.0001, start);
+      screechGain.gain.linearRampToValueAtTime(0.24 * scale, start + 0.045);
+      screechGain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(reduceJumpscares ? 980 : 1850, start);
+      bp.frequency.exponentialRampToValueAtTime(reduceJumpscares ? 680 : 1120, start + dur);
+      bp.Q.value = 1.9;
+      bp.connect(screechGain);
+      screechGain.connect(safetyFilter);
+
+      for (const f of reduceJumpscares ? [420, 466] : [690, 742, 1180]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, start);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.74, start + dur);
+        const og = ctx.createGain();
+        og.gain.value = 0.34;
+        osc.connect(og);
+        og.connect(bp);
+        osc.start(start);
+        osc.stop(start + dur + 0.03);
+      }
+
+      // Rapid scraping claws noise sweeps
+      const scrapes = [0.02, 0.2, 0.42, 0.62];
+      for (const off of scrapes) {
+        const st = start + off;
+        const n = ctx.createBufferSource();
+        n.buffer = this.noiseBuffer;
+        const sf = ctx.createBiquadFilter();
+        sf.type = 'bandpass';
+        sf.frequency.setValueAtTime(1400, st);
+        sf.frequency.exponentialRampToValueAtTime(reduceJumpscares ? 900 : 2900, st + 0.11);
+        sf.Q.value = 3.8;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.0001, st);
+        sg.gain.linearRampToValueAtTime(0.2 * scale, st + 0.015);
+        sg.gain.exponentialRampToValueAtTime(0.0001, st + 0.14);
+        n.connect(sf);
+        sf.connect(sg);
+        sg.connect(safetyFilter);
+        n.start(st);
+        n.stop(st + 0.16);
+      }
+    }
+
+    // 4. Explorer scream, cut off suddenly (t = 1.38s .. hard cutoff at 1.76s)
+    {
+      const start = now + 1.38;
+      const cutAt = now + 1.76;
+      const gate = ctx.createGain();
+      gate.gain.setValueAtTime(0.0001, start);
+      gate.gain.linearRampToValueAtTime(0.32 * scale, start + 0.04);
+      gate.gain.setValueAtTime(0.28 * scale, cutAt - 0.012);
+      // Sudden cut off
+      gate.gain.linearRampToValueAtTime(0.0001, cutAt);
+      gate.connect(safetyFilter);
+
+      const vocalFilter = ctx.createBiquadFilter();
+      vocalFilter.type = 'bandpass';
+      vocalFilter.frequency.setValueAtTime(reduceJumpscares ? 780 : 1220, start);
+      vocalFilter.frequency.exponentialRampToValueAtTime(reduceJumpscares ? 980 : 1580, cutAt);
+      vocalFilter.Q.value = 2.8;
+      vocalFilter.connect(gate);
+
+      const sOsc = ctx.createOscillator();
+      sOsc.type = 'sawtooth';
+      sOsc.frequency.setValueAtTime(reduceJumpscares ? 360 : 520, start);
+      sOsc.frequency.exponentialRampToValueAtTime(reduceJumpscares ? 440 : 690, cutAt);
+      sOsc.connect(vocalFilter);
+
+      const sNoise = ctx.createBufferSource();
+      sNoise.buffer = this.noiseBuffer;
+      const snGain = ctx.createGain();
+      snGain.gain.value = 0.25;
+      sNoise.connect(snGain);
+      snGain.connect(vocalFilter);
+
+      sOsc.start(start);
+      sNoise.start(start);
+      sOsc.stop(cutAt + 0.02);
+      sNoise.stop(cutAt + 0.02);
+    }
+
+    // 5. Slowing heartbeat fading into a low drone (t = 1.90s .. 4.20s)
+    {
+      const beatOffsets = [0, 0.44, 0.98, 1.66];
+      for (let i = 0; i < beatOffsets.length; i++) {
+        const bt = now + 1.9 + beatOffsets[i];
+        const amp = (0.42 - i * 0.09) * scale;
+        const thumps = [
+          { dt: 0, f: 64, g: amp },
+          { dt: 0.14, f: 52, g: amp * 0.65 },
+        ];
+        for (const th of thumps) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(th.f, bt + th.dt);
+          osc.frequency.exponentialRampToValueAtTime(30, bt + th.dt + 0.15);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, bt + th.dt);
+          g.gain.linearRampToValueAtTime(th.g, bt + th.dt + 0.014);
+          g.gain.exponentialRampToValueAtTime(0.0001, bt + th.dt + 0.18);
+          osc.connect(g);
+          g.connect(safetyFilter);
+          osc.start(bt + th.dt);
+          osc.stop(bt + th.dt + 0.2);
+        }
+      }
+
+      const droneStart = now + 1.95;
+      const droneEnd = now + 4.25;
+      const dOsc = ctx.createOscillator();
+      dOsc.type = 'sine';
+      dOsc.frequency.setValueAtTime(48, droneStart);
+      dOsc.frequency.linearRampToValueAtTime(39, droneEnd);
+      const dg = ctx.createGain();
+      dg.gain.setValueAtTime(0.0001, droneStart);
+      dg.gain.linearRampToValueAtTime(0.24 * scale, droneStart + 0.55);
+      dg.gain.setValueAtTime(0.22 * scale, droneEnd - 0.8);
+      dg.gain.exponentialRampToValueAtTime(0.0001, droneEnd);
+      dOsc.connect(dg);
+      dg.connect(safetyFilter);
+      dOsc.start(droneStart);
+      dOsc.stop(droneEnd + 0.05);
+    }
+  }
+
   update(
     screenMode: ScreenMode,
     player: PlayerState,
@@ -1478,8 +1711,12 @@ export class HushAudio {
     const now = this.ctx.currentTime;
 
     if (this.gameplayBus) {
-      const active = screenMode === 'playing' || screenMode === 'caught';
-      this.gameplayBus.gain.setTargetAtTime(active ? 1 : 0, now, 0.04);
+      const active = screenMode === 'playing' && now >= this.caughtActiveUntil - 0.2;
+      if (screenMode === 'caught') {
+        this.gameplayBus.gain.setTargetAtTime(0.0001, now, 0.01);
+      } else {
+        this.gameplayBus.gain.setTargetAtTime(active ? 1 : 0, now, 0.04);
+      }
     }
 
     if (this.ambientGain) {
@@ -1523,5 +1760,81 @@ export class HushAudio {
     } else {
       this.nextBeatTime = now + 0.2;
     }
+  }
+
+  playWaterSplash(player: PlayerState, sx: number, sy: number, loudness = 0.7): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const target = this.createSpatialTarget(player, sx, sy, 460);
+    if (!target) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.08, Math.min(0.45, loudness * 0.34));
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520 + loudness * 460, now);
+    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.09);
+    bp.frequency.exponentialRampToValueAtTime(360, now + 0.32);
+    bp.Q.value = 1.6;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(target);
+    noise.start(now);
+    noise.stop(now + 0.36);
+
+    // Secondary soft plop
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(210 + Math.random() * 60, now + 0.02);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+    og.gain.setValueAtTime(0.0001, now + 0.02);
+    og.gain.linearRampToValueAtTime(vol * 0.28, now + 0.032);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.connect(og);
+    og.connect(target);
+    osc.start(now + 0.02);
+    osc.stop(now + 0.13);
+  }
+
+  playBoneCrunch(player: PlayerState, sx: number, sy: number): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const target = this.createSpatialTarget(player, sx, sy, 440);
+    if (!target) return;
+    const now = this.ctx.currentTime;
+
+    // 3 quick brittle bone snaps
+    const offsets = [0, 0.042, 0.095];
+    offsets.forEach((off, idx) => {
+      if (!this.ctx || !this.noiseBuffer) return;
+      const t = now + off;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + idx * 420 + Math.random() * 260, t);
+      bp.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      const peak = idx === 0 ? 0.34 : 0.22 - idx * 0.04;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(target);
+      noise.start(t);
+      noise.stop(t + 0.08);
+    });
   }
 }

@@ -20,6 +20,8 @@ export interface LevelConfig {
   rocks: number;
   hunterSpeed: number;
   fadeDuration: number;
+  title?: string;
+  mechanic?: 'flooded' | 'boneNest' | 'collapse';
 }
 
 export interface SaveState {
@@ -212,6 +214,25 @@ export interface LooseBeam {
   creakCool: number;
 }
 
+export interface BoneCluster {
+  x: number;
+  y: number;
+  r: number;
+  bones: Array<{ x: number; y: number; angle: number; len: number }>;
+  cracked: boolean;
+  stepCool: number;
+  litTimer: number;
+}
+
+export interface CollapsingRock {
+  x: number;
+  y: number;
+  r: number;
+  timer: number;
+  maxTimer: number;
+  dust: Array<{ x: number; y: number; vy: number; size: number }>;
+}
+
 export interface Ember {
   x: number;
   y: number;
@@ -326,6 +347,7 @@ export interface Hunter {
   moveAmount: number;
   mottles: HunterMottle[];
   limbs: HunterLimb[];
+  sleeping?: boolean;
 }
 
 export interface Ring {
@@ -337,7 +359,7 @@ export interface Ring {
   hitObstacles: Set<Obstacle>;
   hitHunters: Set<Hunter>;
   hitPools: Set<BlackPool>;
-  hitPatches: Set<PageItem | GravelPatch | LooseBeam | OilFlask | GoldenEmber | Alcove>;
+  hitPatches: Set<PageItem | GravelPatch | LooseBeam | OilFlask | GoldenEmber | Alcove | BoneCluster>;
 }
 
 export interface CaveWave {

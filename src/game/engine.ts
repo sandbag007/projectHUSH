@@ -42,6 +42,7 @@ import { CaveEnvironmentRenderer } from './environment';
 import {
   closestPointOnPolygon,
   createBlackWaterPools,
+  createFallingBoulder,
   createFloorPatches,
   createObstaclesForLevel,
   drawRoundedRect,
@@ -53,8 +54,10 @@ import type {
   ActiveKeysState,
   Alcove,
   BlackPool,
+  BoneCluster,
   CaveScene,
   CaveWave,
+  CollapsingRock,
   DoorDustParticle,
   DustMote,
   Ember,
@@ -179,6 +182,16 @@ export class HushEngine {
   private obstacles: Obstacle[] = [];
   private gravelPatches: GravelPatch[] = [];
   private looseBeams: LooseBeam[] = [];
+  private boneClusters: BoneCluster[] = [];
+  private collapsingRocks: CollapsingRock[] = [];
+  private collapseCooldown = 4.2;
+  private collapsedRockCount = 0;
+  private breathPuffs: Array<{ x: number; y: number; vx: number; vy: number; age: number; life: number; size: number }> = [];
+  private breathPuffTimer = 0.8;
+  private fallingPebbles: Array<{ x: number; y: number; vy: number; targetY: number; size: number }> = [];
+  private playerWetTimer = 0;
+  private limpTimer = 0;
+  private wasVeryCloseToHunter = false;
   private hunters: Hunter[] = [];
   private embers: Ember[] = [];
   private goldenEmber: GoldenEmber | null = null;
@@ -1381,9 +1394,56 @@ export class HushEngine {
         moveAmount: 0,
         mottles,
         limbs: [],
+        sleeping: this.levelConfig.mechanic === 'boneNest' && i >= 1,
       };
       hunter.limbs = this.createHunterLimbs(hunter);
       this.hunters.push(hunter);
+    }
+  }
+
+  private createBoneClusters(): void {
+    this.boneClusters.length = 0;
+    if (this.levelConfig.mechanic !== 'boneNest') return;
+
+    const makeCluster = (x: number, y: number, r: number): BoneCluster => {
+      const count = 6 + Math.floor(Math.random() * 4);
+      const bones: Array<{ x: number; y: number; angle: number; len: number }> = [];
+      for (let b = 0; b < count; b++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * r * 0.65;
+        bones.push({
+          x: Math.cos(a) * d,
+          y: Math.sin(a) * d,
+          angle: Math.random() * Math.PI,
+          len: 6 + Math.random() * 9,
+        });
+      }
+      return { x, y, r, bones, cracked: false, stepCool: 0, litTimer: 0 };
+    };
+
+    // Ring loose bone piles around each sleeping hunter's nest
+    for (const h of this.hunters) {
+      if (!h.sleeping) continue;
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + Math.random() * 0.4;
+        const dist = 36 + Math.random() * 20;
+        const bx = Math.max(36, Math.min(WIDTH - 36, h.x + Math.cos(a) * dist));
+        const by = Math.max(36, Math.min(HEIGHT - 36, h.y + Math.sin(a) * dist));
+        this.boneClusters.push(makeCluster(bx, by, 15 + Math.random() * 5));
+      }
+    }
+
+    // Extra dry bone clusters scattered along cave paths
+    for (let i = 0; i < 9; i++) {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const bx = 46 + Math.random() * (WIDTH - 92);
+        const by = 46 + Math.random() * (HEIGHT - 92);
+        if (Math.hypot(bx - WIDTH / 2, by - HEIGHT / 2) < 62) continue;
+        if (this.obstacles.some((ob) => Math.hypot(bx - ob.x, by - ob.y) < ob.boundR + 18)) continue;
+        if (this.boneClusters.some((c) => Math.hypot(bx - c.x, by - c.y) < 52)) continue;
+        this.boneClusters.push(makeCluster(bx, by, 14 + Math.random() * 6));
+        break;
+      }
     }
   }
 
@@ -1418,10 +1478,12 @@ export class HushEngine {
     this.createEmbers(this.levelConfig.embers);
     this.createPages(PAGES_PER_LEVEL);
     this.createHunters(this.levelConfig.hunters);
+    this.createBoneClusters();
     this.createOilFlasks(this.currentLevel === 0 ? 0 : this.currentLevel === 1 ? 1 : 2);
     this.createAlcoves(this.currentLevel < 2 ? 0 : this.currentLevel === 2 ? 1 : 2);
     this.createGoldenEmber(this.currentLevel >= 3);
 
+    this.blackPools = createBlackWaterPools(this.levelConfig.mechanic === 'flooded');
     for (const p of this.blackPools) {
       p.litTimer = 0;
     }
@@ -1438,6 +1500,15 @@ export class HushEngine {
     this.alcoveLowPulse = 0;
     this.scoreSummary = null;
     this.thrownStones.length = 0;
+    this.collapsingRocks.length = 0;
+    this.collapseCooldown = 3.8;
+    this.collapsedRockCount = 0;
+    this.breathPuffs.length = 0;
+    this.breathPuffTimer = 0.65;
+    this.fallingPebbles.length = 0;
+    this.playerWetTimer = 0;
+    this.limpTimer = 0;
+    this.wasVeryCloseToHunter = false;
     this.exitDoor.open = false;
     this.exitDoor.openProgress = 0;
 
@@ -1513,6 +1584,7 @@ export class HushEngine {
     };
     this.pointer.active = false;
     this.keys.clear();
+    this.audio.playCaughtSequence(this.saveState.reduceJumpscares);
     this.emitState();
   }
 
@@ -1578,12 +1650,33 @@ export class HushEngine {
     return hitObstacle;
   }
 
-  private getPlayerSurfaceType(): SurfaceType {
+  private isPointInWater(x: number, y: number): boolean {
     for (const p of this.blackPools) {
-      const dx = (this.player.x - p.x) / p.rx;
-      const dy = (this.player.y - p.y) / p.ry;
-      if (dx * dx + dy * dy <= 0.94) return 'water';
+      const dx = (x - p.x) / p.rx;
+      const dy = (y - p.y) / p.ry;
+      if (dx * dx + dy * dy <= 0.94) return true;
     }
+    return false;
+  }
+
+  private spawnWaterRipple(x: number, y: number, maxRadius: number, duration = 0.78, inPool = true): void {
+    const cap = this.lowDetailMode ? 24 : 58;
+    if (this.waterRipples.length >= cap) {
+      this.waterRipples.shift();
+    }
+    this.waterRipples.push({
+      x,
+      y,
+      radius: 2,
+      maxRadius,
+      age: 0,
+      duration,
+      inPool,
+    });
+  }
+
+  private getPlayerSurfaceType(): SurfaceType {
+    if (this.isPointInWater(this.player.x, this.player.y)) return 'water';
     for (const g of this.gravelPatches) {
       const dx = (this.player.x - g.x) / g.rx;
       const dy = (this.player.y - g.y) / g.ry;
@@ -1608,7 +1701,60 @@ export class HushEngine {
     }
   }
 
+  private triggerBoneCrunch(bx: number, by: number): void {
+    this.audio.playBoneCrunch(this.player, bx, by);
+    this.rings.push({
+      x: bx,
+      y: by,
+      radius: 4,
+      isLure: true,
+      hitObstacles: new Set(),
+      hitHunters: new Set(),
+      hitPools: new Set(),
+      hitPatches: new Set(),
+    });
+    for (const h of this.hunters) {
+      const wakeDist = h.sleeping ? 480 : 320;
+      if (Math.hypot(h.x - bx, h.y - by) <= wakeDist) {
+        this.alertHunterToSound(h, bx, by, true);
+      }
+    }
+  }
+
+  private checkBoneStep(): void {
+    for (const c of this.boneClusters) {
+      if (c.stepCool > 0) continue;
+      if (Math.hypot(this.player.x - c.x, this.player.y - c.y) <= c.r + this.player.radius * 0.7) {
+        c.cracked = true;
+        c.stepCool = 2.6;
+        c.litTimer = Math.max(c.litTimer, this.levelConfig.fadeDuration);
+        this.triggerBoneCrunch(c.x, c.y);
+        return;
+      }
+    }
+    if (this.levelConfig.mechanic === 'boneNest') {
+      for (const ob of this.obstacles) {
+        if (ob.type !== 'bones') continue;
+        if (Math.hypot(this.player.x - ob.x, this.player.y - ob.y) <= ob.boundR + this.player.radius + 7) {
+          if (Math.random() < 0.55) {
+            this.triggerBoneCrunch(ob.x, ob.y);
+          }
+          return;
+        }
+      }
+    }
+  }
+
   private alertHunterToSound(hunter: Hunter, sx: number, sy: number, isFreshAlert: boolean): void {
+    if (hunter.sleeping) {
+      hunter.sleeping = false;
+      hunter.listenTimer = 0.65;
+      hunter.burstActive = true;
+      hunter.target = { x: sx, y: sy };
+      hunter.investigateTimer = 8.5;
+      this.audio.playWetClick(this.player, hunter.x, hunter.y);
+      return;
+    }
     const wasIdle = !hunter.target;
     hunter.target = { x: sx, y: sy };
     hunter.investigateTimer = isFreshAlert ? 7.0 : 5.5;
@@ -1651,6 +1797,24 @@ export class HushEngine {
             maxAge: 14,
             isArm: limb.isArm,
           });
+          if (this.isPointInWater(limb.wx, limb.wy)) {
+            this.spawnWaterRipple(limb.wx, limb.wy, limb.isArm ? 16 : 20, 0.78, true);
+          }
+          // Small stones falling when the creature climbs/grips a rock nearby
+          if (grip && Math.hypot(limb.wx - this.player.x, limb.wy - this.player.y) < 280 && Math.random() < 0.45) {
+            const count = this.lowDetailMode ? 1 : 1 + Math.floor(Math.random() * 2);
+            for (let p = 0; p < count; p++) {
+              const px = limb.wx + (Math.random() - 0.5) * 14;
+              const py = limb.wy - 12 - Math.random() * 14;
+              this.fallingPebbles.push({
+                x: px,
+                y: py,
+                vy: 38 + Math.random() * 28,
+                targetY: limb.wy + 4 + Math.random() * 10,
+                size: 1.1 + Math.random() * 1.1,
+              });
+            }
+          }
           this.audio.playScrapingClaw(this.player, limb.wx, limb.wy, Boolean(grip));
         }
       }
@@ -1691,11 +1855,29 @@ export class HushEngine {
   }
 
   private updateHunter(hunter: Hunter, dt: number, playerMovedFast: boolean): void {
-    hunter.breathPhase += dt * 2.2;
-    hunter.earPhase += dt * 6.5;
+    hunter.breathPhase += dt * (hunter.sleeping ? 1.05 : 2.2);
+    hunter.earPhase += dt * (hunter.sleeping ? 1.8 : 6.5);
 
     if (hunter.litTimer > 0) {
       hunter.litTimer = Math.max(0, hunter.litTimer - dt);
+    }
+
+    if (hunter.sleeping) {
+      const distToPlayer = Math.hypot(this.player.x - hunter.x, this.player.y - hunter.y);
+      if (playerMovedFast && !this.activeAlcove && distToPlayer <= 66) {
+        this.alertHunterToSound(hunter, this.player.x, this.player.y, true);
+      } else {
+        hunter.moveAmount = 0;
+        hunter.headAngle = hunter.angle + Math.sin(hunter.breathPhase * 0.5) * 0.14;
+        hunter.headTilt = 0.34;
+        hunter.jawOpen = 0.06;
+        hunter.nextBreathAudio -= dt;
+        if (hunter.nextBreathAudio <= 0) {
+          this.audio.playRattlingBreath(this.player, hunter.x, hunter.y);
+          hunter.nextBreathAudio = 3.2 + Math.random() * 1.4;
+        }
+        return;
+      }
     }
 
     if (playerMovedFast && !this.activeAlcove) {
@@ -2329,40 +2511,30 @@ export class HushEngine {
       const t = this.caughtSequence.timer;
       const reduce = this.saveState.reduceJumpscares;
 
-      // Stage 1 (0.00–0.55s): complete silence
-      if (t >= 0.55 && t < 1.25) {
-        // Stage 2: lantern swings loosely and flame dies out
-        const p = (t - 0.55) / 0.7;
-        this.caughtSequence.lanternOut = Math.min(1, p * 1.12);
-        this.caughtSequence.swingAngle = Math.sin(p * Math.PI * 2.4) * (1 - p * 0.45) * 0.82;
-      } else if (t >= 1.25) {
+      // Stage 1 (0.00–0.50s): complete silence
+      if (t >= 0.50 && t < 1.08) {
+        // Stage 2 (0.50–1.08s): wet breath beside player, lantern swings loosely and dies out
+        const p = (t - 0.50) / 0.58;
+        this.caughtSequence.lanternOut = Math.min(1, p * 1.15);
+        this.caughtSequence.swingAngle = Math.sin(p * Math.PI * 2.4) * (1 - p * 0.45) * 0.85;
+      } else if (t >= 1.08) {
         this.caughtSequence.lanternOut = 1;
         this.caughtSequence.swingAngle *= Math.max(0, 1 - dt * 4);
       }
 
-      // Stage 3 (1.25–2.25s): breathing beside the player
-      if (t >= 1.28 && !this.caughtSequence.breathedLeft) {
-        this.caughtSequence.breathedLeft = true;
-        this.audio.playCloseBreathing(-0.78, reduce);
-      }
-      if (t >= 1.72 && !this.caughtSequence.breathedRight) {
-        this.caughtSequence.breathedRight = true;
-        this.audio.playCloseBreathing(0.72, reduce);
-      }
-
-      // Stage 4 (2.25–3.05s): face fills screen with screech, fade to black
-      if (t >= 2.25 && !this.caughtSequence.screeched) {
+      // Stage 3 (1.08–2.02s): deep boom, layered screech + claws, cut-off scream
+      if (t >= 1.08 && !this.caughtSequence.screeched) {
         this.caughtSequence.screeched = true;
-        this.audio.playScreech(reduce);
-        this.shakeTimer = reduce ? 0.25 : 0.45;
-        this.shakeIntensity = reduce ? 2.0 : 4.2;
+        this.shakeTimer = reduce ? 0.34 : 0.72;
+        this.shakeIntensity = reduce ? 2.1 : 4.5;
       }
 
       if (this.shakeTimer > 0) {
         this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       }
 
-      if (t >= 3.05) {
+      // Stage 4 (1.90–4.25s): slowing heartbeat fades into low drone, then end screen
+      if (t >= 4.25) {
         this.showEndScreen('lost', 'It found you', 'Try Again');
       }
       return;
@@ -2462,7 +2634,8 @@ export class HushEngine {
     // Small joystick push creeps quietly; full push walks
     const joyCreep = usingJoystick && joyMag < 0.62;
     const creeping = this.shiftHeld || this.touchCreep || joyCreep;
-    const currentSpeed = creeping ? this.player.creepSpeed : this.player.speed;
+    const limpMult = this.limpTimer > 0 ? 0.82 : 1;
+    const currentSpeed = (creeping ? this.player.creepSpeed : this.player.speed) * limpMult;
 
     if (keyVx !== 0 || keyVy !== 0) {
       const len = Math.hypot(keyVx, keyVy);
@@ -2563,15 +2736,38 @@ export class HushEngine {
         this.audio.playBootStep(creeping, surface);
         this.audio.playClothRustle(creeping);
         this.checkLooseBeamStep();
+        this.checkBoneStep();
         if (surface === 'water') {
-          this.waterRipples.push({
-            x: this.player.x,
-            y: this.player.y + 3,
-            radius: 2,
-            maxRadius: creeping ? 12 : 18,
+          this.playerWetTimer = 7.5;
+          const isFlooded = this.levelConfig.mechanic === 'flooded';
+          const loudSplash = !creeping;
+          this.spawnWaterRipple(this.player.x, this.player.y + 3, loudSplash ? (isFlooded ? 34 : 22) : 11, loudSplash ? 0.95 : 0.65, true);
+          if (loudSplash) {
+            this.spawnWaterRipple(this.player.x, this.player.y + 3, isFlooded ? 21 : 14, 0.7, true);
+            this.audio.playWaterSplash(this.player, this.player.x, this.player.y, isFlooded ? 1.0 : 0.68);
+            const splashHearRadius = isFlooded ? 310 : 210;
+            for (const h of this.hunters) {
+              if (Math.hypot(h.x - this.player.x, h.y - this.player.y) <= splashHearRadius) {
+                this.alertHunterToSound(h, this.player.x, this.player.y, isFlooded);
+              }
+            }
+          }
+        } else if (this.playerWetTimer > 0) {
+          // Leave slowly drying wet bootprints after stepping out of water
+          const maxPrints = this.lowDetailMode ? 32 : 90;
+          if (this.wetPrints.length >= maxPrints) {
+            this.wetPrints.shift();
+          }
+          const sideSign = Math.floor(this.player.walkPhase / Math.PI) % 2 === 0 ? 1 : -1;
+          const px = this.player.x + Math.cos(this.player.facingAngle + Math.PI / 2) * sideSign * 2.8;
+          const py = this.player.y + Math.sin(this.player.facingAngle + Math.PI / 2) * sideSign * 2.8;
+          this.wetPrints.push({
+            x: px,
+            y: py,
+            angle: this.player.facingAngle,
             age: 0,
-            duration: 0.7,
-            inPool: true,
+            maxAge: 6.5 + this.playerWetTimer * 0.6,
+            isArm: false,
           });
         }
       }
@@ -2610,7 +2806,13 @@ export class HushEngine {
         }
         if (t >= 1 || hitRock) {
           stone.landed = true;
-          this.audio.playStoneLureImpact(this.player, stone.x, stone.y);
+          if (this.isPointInWater(stone.x, stone.y)) {
+            this.spawnWaterRipple(stone.x, stone.y, 32, 0.92, true);
+            this.spawnWaterRipple(stone.x, stone.y, 19, 0.65, true);
+            this.audio.playWaterSplash(this.player, stone.x, stone.y, 0.92);
+          } else {
+            this.audio.playStoneLureImpact(this.player, stone.x, stone.y);
+          }
           this.rings.push({
             x: stone.x,
             y: stone.y,
@@ -2793,6 +2995,156 @@ export class HushEngine {
       if (b.litTimer > 0) b.litTimer = Math.max(0, b.litTimer - dt);
       if (b.creakCool > 0) b.creakCool = Math.max(0, b.creakCool - dt);
     }
+    if (this.playerWetTimer > 0) {
+      this.playerWetTimer = Math.max(0, this.playerWetTimer - dt);
+    }
+    if (this.limpTimer > 0) {
+      this.limpTimer = Math.max(0, this.limpTimer - dt);
+    }
+
+    // Track near miss to trigger brief limp when pulling away from a close creature
+    let closestHunterDist = Infinity;
+    for (const h of this.hunters) {
+      if (h.sleeping) continue;
+      const d = Math.hypot(this.player.x - h.x, this.player.y - h.y);
+      if (d < closestHunterDist) closestHunterDist = d;
+    }
+    if (closestHunterDist < 48) {
+      this.wasVeryCloseToHunter = true;
+    } else if (this.wasVeryCloseToHunter && closestHunterDist > 74) {
+      this.wasVeryCloseToHunter = false;
+      this.limpTimer = 2.6;
+    }
+
+    // Cold breath mist puffs near explorer's face
+    if (!this.activeAlcove) {
+      this.breathPuffTimer -= dt;
+      if (this.breathPuffTimer <= 0) {
+        const fast = this.player.nearness > 0.25;
+        this.breathPuffTimer = fast ? 0.55 + (1 - this.player.nearness) * 0.45 : 1.7 + Math.random() * 0.6;
+        const fx = Math.cos(this.player.facingAngle);
+        const fy = Math.sin(this.player.facingAngle);
+        this.breathPuffs.push({
+          x: this.player.x + fx * 5.2,
+          y: this.player.y + fy * 5.2 - 1,
+          vx: fx * (10 + Math.random() * 6) + (Math.random() - 0.5) * 4,
+          vy: fy * (10 + Math.random() * 6) - 3.5,
+          age: 0,
+          life: 1.05 + this.player.nearness * 0.35,
+          size: 2.2 + this.player.nearness * 1.4,
+        });
+      }
+    }
+    for (let i = this.breathPuffs.length - 1; i >= 0; i--) {
+      const puff = this.breathPuffs[i];
+      puff.age += dt;
+      puff.x += puff.vx * dt;
+      puff.y += puff.vy * dt;
+      puff.vx *= Math.max(0, 1 - dt * 1.6);
+      puff.vy *= Math.max(0, 1 - dt * 1.6);
+      if (puff.age >= puff.life) this.breathPuffs.splice(i, 1);
+    }
+
+    // Small falling stones dislodged by climbing creatures
+    for (let i = this.fallingPebbles.length - 1; i >= 0; i--) {
+      const pb = this.fallingPebbles[i];
+      pb.y += pb.vy * dt;
+      pb.vy += 120 * dt;
+      if (pb.y >= pb.targetY) {
+        if (this.isPointInWater(pb.x, pb.targetY)) {
+          this.spawnWaterRipple(pb.x, pb.targetY, 10, 0.55, true);
+        }
+        this.fallingPebbles.splice(i, 1);
+      }
+    }
+
+    for (const c of this.boneClusters) {
+      if (c.litTimer > 0) c.litTimer = Math.max(0, c.litTimer - dt);
+      if (c.stepCool > 0) c.stepCool = Math.max(0, c.stepCool - dt);
+    }
+
+    // Level 8: falling rocks block corridors while being chased
+    if (this.levelConfig.mechanic === 'collapse') {
+      const beingChased = this.hunters.some((h) => h.target !== null);
+      if (beingChased && this.collapsedRockCount + this.collapsingRocks.length < 6) {
+        this.collapseCooldown -= dt;
+        if (this.collapseCooldown <= 0) {
+          this.collapseCooldown = 4.6 + Math.random() * 2.8;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const angle = this.player.facingAngle + (Math.random() - 0.5) * 1.9;
+            const dist = 68 + Math.random() * 72;
+            const rx = Math.max(48, Math.min(WIDTH - 48, this.player.x + Math.cos(angle) * dist));
+            const ry = Math.max(48, Math.min(HEIGHT - 48, this.player.y + Math.sin(angle) * dist));
+            const rad = 18 + Math.random() * 7;
+            if (Math.hypot(rx - this.player.x, ry - this.player.y) < rad + 36) continue;
+            if (Math.hypot(rx - this.exitDoor.x, ry - this.exitDoor.y) < rad + 60) continue;
+            if (this.obstacles.some((ob) => Math.hypot(rx - ob.x, ry - ob.y) < ob.boundR + rad + 26)) continue;
+            if (this.embers.some((em) => !em.collected && Math.hypot(rx - em.x, ry - em.y) < rad + 26)) continue;
+            if (this.alcoves.some((al) => Math.hypot(rx - al.x, ry - al.y) < rad + 42)) continue;
+            if (this.collapsingRocks.some((cr) => Math.hypot(rx - cr.x, ry - cr.y) < rad + cr.r + 32)) continue;
+
+            const dust: Array<{ x: number; y: number; vy: number; size: number }> = [];
+            for (let d = 0; d < 7; d++) {
+              dust.push({
+                x: (Math.random() - 0.5) * rad * 1.4,
+                y: -36 - Math.random() * 44,
+                vy: 56 + Math.random() * 38,
+                size: 1.5 + Math.random() * 2.2,
+              });
+            }
+            this.collapsingRocks.push({ x: rx, y: ry, r: rad, timer: 1.35, maxTimer: 1.35, dust });
+            break;
+          }
+        }
+      }
+
+      for (let i = this.collapsingRocks.length - 1; i >= 0; i--) {
+        const cr = this.collapsingRocks[i];
+        cr.timer -= dt;
+        for (const p of cr.dust) {
+          p.y += p.vy * dt;
+          if (p.y > 4) p.y = -32 - Math.random() * 24;
+        }
+        if (cr.timer <= 0) {
+          this.collapsingRocks.splice(i, 1);
+          const boulder = createFallingBoulder(cr.x, cr.y, cr.r, 91000 + this.collapsedRockCount * 173);
+          // Push player safely out if standing right at the edge
+          const dxp = this.player.x - boulder.x;
+          const dyp = this.player.y - boulder.y;
+          const dp = Math.hypot(dxp, dyp);
+          const minSep = boulder.boundR + this.player.radius + 4;
+          if (dp < minSep) {
+            const nx = dp > 0.01 ? dxp / dp : 1;
+            const ny = dp > 0.01 ? dyp / dp : 0;
+            this.player.x = Math.max(this.player.radius, Math.min(WIDTH - this.player.radius, boulder.x + nx * minSep));
+            this.player.y = Math.max(this.player.radius, Math.min(HEIGHT - this.player.radius, boulder.y + ny * minSep));
+          }
+          this.obstacles.push(boulder);
+          this.environment.precacheObstacles([boulder], false);
+          this.collapsedRockCount += 1;
+
+          this.audio.playDistantRockfall(this.player);
+          this.audio.playStoneLureImpact(this.player, cr.x, cr.y);
+          if (this.isPointInWater(cr.x, cr.y)) {
+            this.spawnWaterRipple(cr.x, cr.y, 44, 1.05, true);
+            this.spawnWaterRipple(cr.x, cr.y, 26, 0.72, true);
+            this.audio.playWaterSplash(this.player, cr.x, cr.y, 1.0);
+          }
+          this.shakeTimer = Math.max(this.shakeTimer, this.saveState.reduceJumpscares ? 0.16 : 0.32);
+          this.shakeIntensity = Math.max(this.shakeIntensity, this.saveState.reduceJumpscares ? 1.6 : 3.4);
+          this.rings.push({
+            x: cr.x,
+            y: cr.y,
+            radius: 10,
+            isLure: true,
+            hitObstacles: new Set([boulder]),
+            hitHunters: new Set(),
+            hitPools: new Set(),
+            hitPatches: new Set(),
+          });
+        }
+      }
+    }
 
     const fadeDur = this.levelConfig.fadeDuration;
     const maxWaveAge = RING_MAX_RADIUS / RING_SPEED + fadeDur;
@@ -2880,6 +3232,14 @@ export class HushEngine {
           }
         }
 
+        for (const c of this.boneClusters) {
+          if (ring.hitPatches.has(c)) continue;
+          if (ring.radius >= Math.max(0, Math.hypot(c.x - ring.x, c.y - ring.y) - c.r)) {
+            ring.hitPatches.add(c);
+            c.litTimer = fadeDur;
+          }
+        }
+
         for (const hunter of this.hunters) {
           if (ring.hitHunters.has(hunter)) continue;
           const distToHunter = Math.hypot(hunter.x - ring.x, hunter.y - ring.y);
@@ -2961,6 +3321,52 @@ export class HushEngine {
 
   private renderDistantMist(): void {
     this.environment.renderDistantMist(this.ctx, this.mistBands, this.visualTime);
+  }
+
+  private renderBoneClusters(lanternPos: { x: number; y: number }, oilScale: number): void {
+    if (this.boneClusters.length === 0) return;
+    const ctx = this.ctx;
+    for (const c of this.boneClusters) {
+      const dist = Math.hypot(c.x - lanternPos.x, c.y - lanternPos.y);
+      const lAlpha = Math.max(0, 1 - dist / (165 * oilScale)) * 0.85;
+      const rAlpha = c.litTimer > 0 ? Math.min(0.75, c.litTimer / Math.max(0.4, this.levelConfig.fadeDuration)) : 0;
+      const alpha = Math.max(lAlpha, rAlpha);
+      if (alpha <= 0.02) continue;
+
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      // Soft bed of pale dust under the bones
+      const bg = ctx.createRadialGradient(0, 0, 2, 0, 0, c.r + 3);
+      bg.addColorStop(0, `rgba(128, 118, 96, ${(alpha * 0.24).toFixed(3)})`);
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.r + 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineCap = 'round';
+      for (const b of c.bones) {
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle + (c.cracked ? 0.35 : 0));
+        const len = c.cracked ? b.len * 0.72 : b.len;
+        ctx.strokeStyle = `rgba(210, 198, 174, ${(alpha * 0.72).toFixed(3)})`;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.5, 0);
+        ctx.lineTo(len * 0.5, 0);
+        ctx.stroke();
+
+        // Joint knobs
+        ctx.fillStyle = `rgba(224, 214, 192, ${(alpha * 0.75).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(-len * 0.5, -0.5, 1.15, 0, Math.PI * 2);
+        ctx.arc(len * 0.5, 0.5, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
   }
 
   private renderFloorPatches(lanternPos: { x: number; y: number }, oilScale: number): void {
@@ -3507,25 +3913,28 @@ export class HushEngine {
     const t = this.caughtSequence.timer;
     const reduce = this.saveState.reduceJumpscares;
 
-    // Gradually deepen darkness while lantern dies and breathing plays
-    if (t > 0.55) {
-      const darkT = Math.min(1, (t - 0.55) / 0.95);
-      ctx.fillStyle = `rgba(3, 5, 8, ${(darkT * 0.88).toFixed(4)})`;
+    // Gradually deepen darkness while lantern dies and wet breathing plays (0.50–1.08s)
+    if (t > 0.50) {
+      const darkT = Math.min(1, (t - 0.50) / 0.58);
+      ctx.fillStyle = `rgba(3, 5, 8, ${(darkT * 0.9).toFixed(4)})`;
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
     }
 
-    if (t < 2.25) return;
+    if (t < 1.08) return;
 
-    const lungeT = Math.min(1, (t - 2.25) / 0.46);
+    const lungeT = Math.min(1, (t - 1.08) / 0.48);
     const eased = 1 - Math.pow(1 - lungeT, 2.4);
     const maxScale = reduce ? 5.8 : 19.2;
     const scale = 2.0 + eased * maxScale;
     const jawOpen = 0.3 + eased * (reduce ? 0.52 : 0.95);
+    const faceFade = t > 1.85 ? Math.max(0, 1 - (t - 1.85) / 0.85) : 1;
 
-    this.renderCreatureFace(WIDTH / 2, HEIGHT / 2, 0, scale, 0.98, jawOpen);
+    if (faceFade > 0.01) {
+      this.renderCreatureFace(WIDTH / 2, HEIGHT / 2, 0, scale, 0.98 * faceFade, jawOpen);
+    }
 
-    if (t > 2.6) {
-      const fadeT = Math.min(1, (t - 2.6) / 0.45);
+    if (t > 1.90) {
+      const fadeT = Math.min(1, (t - 1.90) / 2.25);
       ctx.fillStyle = `rgba(4, 7, 10, ${fadeT.toFixed(4)})`;
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
     }
@@ -3554,8 +3963,9 @@ export class HushEngine {
     ctx.ellipse(0, 2.5, 9.2, 6.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.rotate(this.player.facingAngle);
-    ctx.scale(1 - crouch * 0.14, 1 + crouch * 0.06);
+    ctx.rotate(this.player.facingAngle + (this.limpTimer > 0 ? Math.sin(this.player.walkPhase) * 0.14 * Math.min(1, this.limpTimer) : 0));
+    const limpDip = this.limpTimer > 0 ? Math.max(0, Math.sin(this.player.walkPhase)) * 0.08 * Math.min(1, this.limpTimer) : 0;
+    ctx.scale(1 - crouch * 0.14 - limpDip, 1 + crouch * 0.06 + limpDip * 0.5);
 
     for (const side of [-1, 1]) {
       const stepX = side * stride * strideLen;
@@ -3717,6 +4127,16 @@ export class HushEngine {
     ctx.fillRect(-1.7, -1.9, 3.4, 3.8);
     ctx.strokeRect(-1.7, -1.9, 3.4, 3.8);
 
+    // Lantern glass fogging when breathing hard
+    const fogAmt = Math.min(0.68, Math.max(0, (this.player.nearness - 0.12) * 0.78) + (Math.sin(this.player.breathPhase) * 0.5 + 0.5) * this.player.nearness * 0.18);
+    if (fogAmt > 0.03) {
+      const fogGrad = ctx.createRadialGradient(0, 0, 0.4, 0, 0, 3.2);
+      fogGrad.addColorStop(0, `rgba(222, 232, 236, ${(fogAmt * 0.68).toFixed(3)})`);
+      fogGrad.addColorStop(1, `rgba(196, 212, 220, 0)`);
+      ctx.fillStyle = fogGrad;
+      ctx.fillRect(-2.1, -2.3, 4.2, 4.6);
+    }
+
     const flameOffsetX = Math.sin(this.visualTime * 6.5 + this.player.walkPhase) * 0.38;
     const flameScale = (0.72 + 0.28 * this.player.lanternOil) * flicker * (1 - this.lanternDim * 0.48) * lanternLife;
     if (flameScale > 0.04) {
@@ -3849,6 +4269,7 @@ export class HushEngine {
     this.renderCaveBackground(lanternPos, oilScale);
     this.renderDistantMist();
     this.renderFloorPatches(lanternPos, oilScale);
+    this.renderBoneClusters(lanternPos, oilScale);
     this.renderBlackPools(lanternPos, flicker, oilScale);
     this.renderWetPrints(lanternPos, oilScale);
     this.renderLanternGroundPool(lanternPos, flicker, oilScale);
@@ -3894,9 +4315,61 @@ export class HushEngine {
     }
 
     renderThrownStones(ctx, this.thrownStones);
+    if (this.collapsingRocks.length > 0) {
+      for (const cr of this.collapsingRocks) {
+        const p = 1 - Math.max(0, cr.timer / cr.maxTimer);
+        ctx.save();
+        ctx.translate(cr.x, cr.y);
+        // Darkening shadow ellipse beneath falling stone
+        ctx.fillStyle = `rgba(6, 9, 12, ${(0.22 + p * 0.56).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, cr.r * (0.45 + p * 0.62), cr.r * (0.34 + p * 0.45), 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Warning dust ring
+        ctx.strokeStyle = `rgba(196, 186, 162, ${(0.2 + p * 0.55).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, cr.r * (1.28 - p * 0.28), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Falling dust & pebbles
+        for (const d of cr.dust) {
+          ctx.fillStyle = `rgba(176, 168, 152, ${(0.35 + p * 0.4).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
     this.renderWaterDropsAndRipples(lanternPos, oilScale);
+    if (this.fallingPebbles.length > 0) {
+      for (const pb of this.fallingPebbles) {
+        const d = Math.hypot(pb.x - lanternPos.x, pb.y - lanternPos.y);
+        const a = Math.max(0.18, 1 - d / (240 * oilScale)) * 0.78;
+        ctx.fillStyle = `rgba(156, 148, 134, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(pb.x, pb.y, pb.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     this.renderDriftingDust(lanternPos, oilScale);
     this.renderPlayer(flicker, oilScale);
+    if (this.breathPuffs.length > 0) {
+      for (const puff of this.breathPuffs) {
+        const t = puff.age / puff.life;
+        const alpha = Math.sin(Math.min(1, t) * Math.PI) * 0.32;
+        const r = puff.size * (0.7 + t * 1.45);
+        const pg = ctx.createRadialGradient(puff.x, puff.y, 0.3, puff.x, puff.y, r);
+        pg.addColorStop(0, `rgba(210, 224, 232, ${alpha.toFixed(3)})`);
+        pg.addColorStop(1, 'rgba(210, 224, 232, 0)');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(puff.x, puff.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     this.renderCloseEvents();
     this.environment.renderLanternVignette(ctx, lanternPos, oilScale);
 

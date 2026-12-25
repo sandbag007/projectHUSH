@@ -300,7 +300,7 @@ body,
 
 .hush-levels-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(110px, 138px));
+  grid-template-columns: repeat(4, minmax(112px, 148px));
   gap: 10px;
   justify-content: center;
   margin: 4px 0 8px;
@@ -319,7 +319,7 @@ body,
     grid-template-columns: 1fr;
   }
   .hush-levels-grid {
-    grid-template-columns: repeat(2, minmax(110px, 145px));
+    grid-template-columns: repeat(2, minmax(110px, 152px));
   }
 }
 

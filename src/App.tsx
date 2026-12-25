@@ -347,6 +347,11 @@ export default function App() {
                   }}
                 >
                   <span>Level {idx + 1}</span>
+                  {lvl.title && (
+                    <span className="text-[10.5px] font-sans tracking-[0.04em] text-[#dce8f0]/82 font-normal leading-tight text-center">
+                      {lvl.title}
+                    </span>
+                  )}
                   <span className="text-[10px] font-sans tracking-[0.06em] text-[#b9cad6]/65 font-normal">
                     {locked ? 'Locked' : `${lvl.embers} Embers`}
                   </span>

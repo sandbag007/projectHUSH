@@ -599,16 +599,24 @@ export function createCaveParallaxLayers(): CaveScene {
   };
 }
 
-export function createBlackWaterPools(): BlackPool[] {
-  const rand = createRng(44192);
-  const defs = [
-    { x: 205, y: 468, rx: 54, ry: 23 },
-    { x: 572, y: 482, rx: 64, ry: 26 },
-    { x: 604, y: 158, rx: 46, ry: 20 },
-  ];
+export function createBlackWaterPools(flooded = false): BlackPool[] {
+  const rand = createRng(flooded ? 88421 : 44192);
+  const defs = flooded
+    ? [
+        { x: 205, y: 225, rx: 145, ry: 78 },
+        { x: 585, y: 205, rx: 150, ry: 72 },
+        { x: 410, y: 315, rx: 165, ry: 74 },
+        { x: 215, y: 468, rx: 142, ry: 72 },
+        { x: 585, y: 460, rx: 150, ry: 76 },
+      ]
+    : [
+        { x: 205, y: 468, rx: 54, ry: 23 },
+        { x: 572, y: 482, rx: 64, ry: 26 },
+        { x: 604, y: 158, rx: 46, ry: 20 },
+      ];
   return defs.map((d) => {
     const pts: Point2D[] = [];
-    const count = 18;
+    const count = flooded ? 24 : 18;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       const rMod = 0.84 + Math.sin(a * 3 + 0.6) * 0.12 + (rand() - 0.5) * 0.1;
@@ -618,7 +626,8 @@ export function createBlackWaterPools(): BlackPool[] {
       });
     }
     const mossSpots: Array<{ x: number; y: number; r: number }> = [];
-    for (let m = 0; m < 4; m++) {
+    const mossCount = flooded ? 6 : 4;
+    for (let m = 0; m < mossCount; m++) {
       const idx = Math.floor(rand() * count);
       mossSpots.push({ x: pts[idx].x, y: pts[idx].y, r: 2.5 + rand() * 3 });
     }
@@ -827,6 +836,22 @@ export function createObstaclesForLevel(
   }
 
   return generated;
+}
+
+export function createFallingBoulder(x: number, y: number, r: number, seed: number): Obstacle {
+  const rand = createRng(seed);
+  const geom = buildObstacleGeometry('boulder', x, y, r, rand);
+  return {
+    type: 'boulder',
+    x,
+    y,
+    r,
+    boundR: geom.boundR,
+    localPoly: geom.localPoly,
+    worldPoly: geom.worldPoly,
+    details: geom.details,
+    litTimer: 1.8,
+  };
 }
 
 export function createFloorPatches(
