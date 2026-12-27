@@ -33,6 +33,10 @@ export interface SaveState {
   bestScores: number[];
   bestStars: number[];
   hideControlsGuide: boolean;
+  mobileButtonSize: number;
+  mobileOpacity: number;
+  leftHanded: boolean;
+  vibration: boolean;
 }
 
 export interface Point2D {

@@ -211,6 +211,15 @@ body,
 
 .hush-overlay-solid {
   background: rgba(4, 7, 10, 0.72);
+  justify-content: flex-start;
+}
+
+.hush-overlay-solid > :first-child {
+  margin-top: auto;
+}
+
+.hush-overlay-solid > :last-child {
+  margin-bottom: auto;
 }
 
 .hush-title {
@@ -475,6 +484,12 @@ body,
 }
 
 /* Safe-area positioned HUD corners */
+.hush-safe-top-left {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: max(14px, env(safe-area-inset-left, 0px));
+}
+
 .hush-safe-top-right {
   position: absolute;
   top: max(12px, env(safe-area-inset-top, 0px));
@@ -499,27 +514,34 @@ body,
   bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 54px);
 }
 
-.hush-safe-left-joystick {
+/* Full half-screen floating joystick touch zone (keeps clear of top Pause bar) */
+.hush-joystick-zone {
   position: absolute;
-  left: max(14px, env(safe-area-inset-left, 0px));
-  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 54px);
+  left: max(0px, env(safe-area-inset-left, 0px));
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 64px);
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  width: 50%;
+  z-index: 4;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
 }
 
-.hush-safe-right-actions {
-  position: absolute;
-  right: max(14px, env(safe-area-inset-right, 0px));
-  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+.hush-joystick-zone-left-handed {
+  left: auto;
+  right: max(0px, env(safe-area-inset-right, 0px));
 }
 
 /* Analog virtual joystick (small push = creep, full push = walk) */
 .hush-joystick {
   position: relative;
   border-radius: 999px;
-  border: 2px solid rgba(102, 130, 146, 0.55);
-  background: radial-gradient(circle at 50% 50%, rgba(18, 28, 36, 0.62) 0%, rgba(8, 13, 18, 0.82) 100%);
+  border: 2px solid rgba(114, 146, 164, 0.68);
+  background: radial-gradient(circle at 50% 50%, rgba(20, 30, 38, 0.68) 0%, rgba(8, 13, 18, 0.86) 100%);
   box-shadow:
     inset 0 2px 10px rgba(0, 0, 0, 0.72),
-    0 4px 14px rgba(0, 0, 0, 0.52);
+    0 4px 14px rgba(0, 0, 0, 0.56);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -528,73 +550,231 @@ body,
   -webkit-user-select: none;
 }
 
+.hush-floating-joystick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.12s ease;
+}
+
+.hush-floating-joystick-active {
+  opacity: var(--hush-btn-opacity, 0.88);
+}
+
 .hush-joystick-creep {
-  border-color: rgba(120, 206, 202, 0.72);
+  border-color: rgba(120, 214, 208, 0.88);
 }
 
 .hush-joystick-walk {
-  border-color: rgba(246, 186, 84, 0.85);
+  border-color: rgba(248, 192, 92, 0.92);
 }
 
 .hush-joystick-ring {
   position: absolute;
-  width: 56%;
-  height: 56%;
+  width: 58%;
+  height: 58%;
   border-radius: 999px;
-  border: 1px dashed rgba(138, 198, 202, 0.36);
+  border: 1px dashed rgba(148, 208, 212, 0.45);
   pointer-events: none;
 }
 
 .hush-joystick-knob {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
-  border: 1.5px solid rgba(176, 202, 214, 0.58);
-  background: radial-gradient(circle at 38% 34%, rgba(92, 114, 128, 0.88) 0%, rgba(28, 38, 46, 0.96) 72%);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.68);
+  border: 1.5px solid rgba(196, 222, 234, 0.78);
+  background: radial-gradient(circle at 38% 34%, rgba(108, 132, 146, 0.92) 0%, rgba(28, 38, 46, 0.98) 72%);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.72);
   pointer-events: none;
+  will-change: transform;
 }
 
 .hush-joystick-label {
   position: absolute;
-  top: -18px;
+  top: -20px;
   left: 50%;
   transform: translateX(-50%);
   font-family: system-ui, -apple-system, sans-serif;
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(226, 238, 246, 0.82);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  color: rgba(240, 248, 254, 0.94);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
   pointer-events: none;
   white-space: nowrap;
 }
 
-/* Large mobile action buttons (>= 48px minimum) */
-.hush-mobile-btn {
-  min-width: 78px;
-  min-height: 48px;
-  padding: 8px 12px;
-  font-size: 11px;
+/* Ergonomic thumb-arc buttons (>= 56px minimum, clear spacing) */
+.hush-arc-actions {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  width: 174px;
+  height: 168px;
+  z-index: 5;
+  opacity: var(--hush-btn-opacity, 0.88);
+  transform: scale(var(--hush-btn-scale, 1));
+  transform-origin: bottom right;
+  pointer-events: none;
+}
+
+.hush-arc-actions-left-handed {
+  right: auto;
+  left: max(14px, env(safe-area-inset-left, 0px));
+  transform-origin: bottom left;
+}
+
+.stone-btn.hush-arc-btn {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: visible;
+  pointer-events: auto;
+  touch-action: none;
+  color: rgba(240, 247, 252, 0.96);
+  border-color: rgba(118, 144, 162, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(206, 226, 238, 0.24),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.78),
+    0 5px 14px rgba(0, 0, 0, 0.72);
+}
+
+.hush-arc-btn::before {
+  border-radius: 999px;
+  inset: -4px;
+}
+
+.hush-arc-btn::after {
+  border-radius: 999px;
+}
+
+.hush-arc-btn .stone-cooldown-fill {
+  border-radius: 999px;
+  overflow: hidden;
+  clip-path: circle(50% at 50% 50%);
+}
+
+.hush-arc-btn[data-pressed="true"]:not(:disabled) {
+  transform: scale(0.94);
+  border-color: rgba(255, 212, 128, 0.95);
+}
+
+.hush-arc-call {
+  width: 76px;
+  height: 76px;
+  right: 4px;
+  bottom: 4px;
+}
+
+.hush-arc-throw {
+  width: 60px;
+  height: 60px;
+  right: 12px;
+  bottom: 98px;
+}
+
+.hush-arc-hide {
+  width: 60px;
+  height: 60px;
+  right: 98px;
+  bottom: 16px;
+}
+
+.hush-arc-actions-left-handed .hush-arc-call {
+  right: auto;
+  left: 4px;
+}
+
+.hush-arc-actions-left-handed .hush-arc-throw {
+  right: auto;
+  left: 12px;
+}
+
+.hush-arc-actions-left-handed .hush-arc-hide {
+  right: auto;
+  left: 98px;
+}
+
+.hush-arc-label {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 9.5px;
+  font-weight: 700;
   letter-spacing: 0.06em;
-  touch-action: manipulation;
+  text-transform: uppercase;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+.hush-arc-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid rgba(255, 214, 128, 0.85);
+  background: rgba(18, 26, 33, 0.96);
+  color: #ffe9b8;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.hush-arc-timer {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(132, 206, 202, 0.65);
+  background: rgba(8, 14, 18, 0.92);
+  color: #e6fffa;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.hush-arc-hiding {
+  border-color: rgba(126, 224, 216, 0.95);
+  color: #e6fffd;
+  box-shadow:
+    inset 0 0 14px rgba(72, 188, 178, 0.42),
+    0 5px 14px rgba(0, 0, 0, 0.72);
+}
+
+.hush-arc-cooldown {
+  border-color: rgba(235, 168, 72, 0.75);
 }
 
 .hush-mobile-btn-active {
-  border-color: rgba(126, 212, 206, 0.9);
+  border-color: rgba(126, 224, 216, 0.95);
   color: #e6fffd;
   box-shadow:
-    inset 0 0 12px rgba(72, 168, 162, 0.34),
+    inset 0 0 14px rgba(72, 178, 172, 0.42),
     0 4px 12px rgba(0, 0, 0, 0.68);
-}
-
-.hush-mobile-call-btn {
-  min-width: 164px;
-  min-height: 54px;
-  padding: 10px 20px;
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  touch-action: manipulation;
 }
 
 /* Non-blocking portrait rotate hint */
@@ -615,6 +795,10 @@ body,
   font-size: 12px;
   white-space: nowrap;
   z-index: 15;
+}
+
+.hush-rotate-hint-playing {
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 56px);
 }
 
 .hush-rotate-dismiss {

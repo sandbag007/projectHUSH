@@ -37,6 +37,10 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     bestScores: LEVELS.map(() => 0),
     bestStars: LEVELS.map(() => 0),
     hideControlsGuide: false,
+    mobileButtonSize: 1.0,
+    mobileOpacity: 0.88,
+    leftHanded: false,
+    vibration: true,
   },
 };
 
@@ -64,6 +68,10 @@ export default function App() {
   const engineRef = useRef<HushEngine | null>(null);
   const cooldownFillRef = useRef<HTMLSpanElement | null>(null);
   const callBtnRef = useRef<HTMLButtonElement | null>(null);
+  const callTimerRef = useRef<HTMLSpanElement | null>(null);
+  const hideBtnRef = useRef<HTMLButtonElement | null>(null);
+  const hideLabelRef = useRef<HTMLSpanElement | null>(null);
+  const hideTimerRef = useRef<HTMLSpanElement | null>(null);
   const transitioningRef = useRef(false);
 
   const [snap, setSnap] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
@@ -177,7 +185,37 @@ export default function App() {
           callBtnRef.current.classList.toggle('stone-btn-cooldown', progress > 0);
         }
       },
-      (keys) => setActiveKeys(keys)
+      (keys) => setActiveKeys(keys),
+      (callTenths, hideTenths, isHiding, alcoveOnCooldown) => {
+        if (callTimerRef.current) {
+          if (callTenths > 0) {
+            callTimerRef.current.textContent = `${(callTenths / 10).toFixed(1)}s`;
+            callTimerRef.current.style.opacity = '1';
+          } else {
+            callTimerRef.current.textContent = '';
+            callTimerRef.current.style.opacity = '0';
+          }
+        }
+        if (hideTimerRef.current) {
+          if (isHiding || alcoveOnCooldown) {
+            hideTimerRef.current.textContent = `${(hideTenths / 10).toFixed(1)}s`;
+            hideTimerRef.current.style.opacity = '1';
+          } else {
+            hideTimerRef.current.textContent = '';
+            hideTimerRef.current.style.opacity = '0';
+          }
+        }
+        if (hideBtnRef.current) {
+          hideBtnRef.current.classList.toggle('hush-arc-hiding', isHiding);
+          hideBtnRef.current.classList.toggle('hush-arc-cooldown', !isHiding && alcoveOnCooldown);
+        }
+        if (hideLabelRef.current && isHiding) {
+          hideLabelRef.current.textContent = 'Hiding';
+        } else if (hideLabelRef.current && hideBtnRef.current) {
+          hideLabelRef.current.textContent =
+            hideBtnRef.current.getAttribute('aria-pressed') === 'true' ? 'Creep' : 'Hide';
+        }
+      }
     );
     engineRef.current = engine;
 
@@ -239,7 +277,10 @@ export default function App() {
 
       {/* Suggest rotating phone on portrait mobile (non-blocking) */}
       {isTouch && isPortrait && !rotateDismissed && (
-        <div className="hush-rotate-hint" role="status">
+        <div
+          className={`hush-rotate-hint${isPlaying ? ' hush-rotate-hint-playing' : ''}`}
+          role="status"
+        >
           <span>Rotate phone for a wider view</span>
           <button
             type="button"
@@ -258,9 +299,10 @@ export default function App() {
       {/* In-game HUD buttons */}
       {isPlaying && (
         <div>
-          <div className="hush-safe-top-right z-[4]">
+          <div className={`${isTouch && saveState.leftHanded ? 'hush-safe-top-left' : 'hush-safe-top-right'} z-[6]`}>
             <StoneButton
               variant="sm"
+              className={isTouch ? '!min-h-[48px] !min-w-[82px]' : undefined}
               aria-label="Pause"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
@@ -275,11 +317,20 @@ export default function App() {
           </div>
 
           <div
-            className="hush-safe-bottom-left flex items-center gap-2 py-1 pr-2.5 pl-1.5 rounded-lg border border-[#566c7c]/45 bg-[#0e151b]/84 z-[4]"
+            className={`${
+              isTouch
+                ? saveState.leftHanded
+                  ? 'hush-safe-top-right'
+                  : 'hush-safe-top-left'
+                : 'hush-safe-bottom-left'
+            } flex items-center gap-2 ${
+              isTouch ? 'p-0 bg-transparent border-0' : 'py-1 pr-2.5 pl-1.5 rounded-lg border border-[#566c7c]/45 bg-[#0e151b]/84'
+            } z-[6]`}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <StoneButton
               variant="xs"
+              className={isTouch ? '!min-h-[48px] !min-w-[82px]' : undefined}
               isMuted={saveState.muted}
               aria-label="Mute or unmute sound"
               onClick={(e) => {
@@ -315,7 +366,14 @@ export default function App() {
             stonesLeft={stonesLeft}
             callBtnRef={callBtnRef}
             cooldownFillRef={cooldownFillRef}
+            callTimerRef={callTimerRef}
+            hideBtnRef={hideBtnRef}
+            hideLabelRef={hideLabelRef}
+            hideTimerRef={hideTimerRef}
             isTouch={isTouch}
+            mobileButtonSize={saveState.mobileButtonSize}
+            mobileOpacity={saveState.mobileOpacity}
+            leftHanded={saveState.leftHanded}
             onToggleHidden={() => engineRef.current?.toggleControlsGuide()}
             onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
             onTouchHide={(active) => engineRef.current?.setTouchCreep(active)}
@@ -583,6 +641,61 @@ export default function App() {
                 className="stone-range w-[135px]"
                 onChange={(e) => engineRef.current?.setBrightness(parseFloat(e.target.value))}
               />
+            </div>
+            <div className="pt-2 mt-1 border-t border-[#566c7c]/30 flex flex-col gap-3">
+              <span className="text-[11px] uppercase tracking-[0.1em] text-[#a9c0cf]/72">Mobile Controls</span>
+              <div className="flex items-center justify-between gap-3 text-[13px] text-[#dce6ee]/90">
+                <label htmlFor="settings-btn-size">Button Size ({Math.round(saveState.mobileButtonSize * 100)}%)</label>
+                <input
+                  id="settings-btn-size"
+                  type="range"
+                  min={0.85}
+                  max={1.35}
+                  step={0.05}
+                  value={saveState.mobileButtonSize}
+                  className="stone-range w-[125px]"
+                  onChange={(e) => engineRef.current?.setMobileButtonSize(parseFloat(e.target.value))}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-[13px] text-[#dce6ee]/90">
+                <label htmlFor="settings-btn-opacity">Opacity ({Math.round(saveState.mobileOpacity * 100)}%)</label>
+                <input
+                  id="settings-btn-opacity"
+                  type="range"
+                  min={0.45}
+                  max={1.0}
+                  step={0.05}
+                  value={saveState.mobileOpacity}
+                  className="stone-range w-[125px]"
+                  onChange={(e) => engineRef.current?.setMobileOpacity(parseFloat(e.target.value))}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-[13px] text-[#dce6ee]/90">
+                <span>Left-Handed Layout</span>
+                <StoneButton
+                  variant="sm"
+                  className="!min-w-[96px] !min-h-[40px] !py-[7px] !px-3.5"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    engineRef.current?.toggleLeftHanded();
+                  }}
+                >
+                  {saveState.leftHanded ? 'On' : 'Off'}
+                </StoneButton>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-[13px] text-[#dce6ee]/90">
+                <span>Vibration</span>
+                <StoneButton
+                  variant="sm"
+                  className="!min-w-[96px] !min-h-[40px] !py-[7px] !px-3.5"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    engineRef.current?.toggleVibration();
+                  }}
+                >
+                  {saveState.vibration ? 'On' : 'Off'}
+                </StoneButton>
+              </div>
             </div>
           </div>
           <StoneButton

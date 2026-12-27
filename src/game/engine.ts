@@ -100,6 +100,10 @@ function loadSaveState(): SaveState {
     bestScores: zeroScores,
     bestStars: zeroStars,
     hideControlsGuide: false,
+    mobileButtonSize: 1.0,
+    mobileOpacity: 0.88,
+    leftHanded: false,
+    vibration: true,
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -131,6 +135,18 @@ function loadSaveState(): SaveState {
       if (typeof parsed.hideControlsGuide === 'boolean') {
         defaults.hideControlsGuide = parsed.hideControlsGuide;
       }
+      if (typeof parsed.mobileButtonSize === 'number' && Number.isFinite(parsed.mobileButtonSize)) {
+        defaults.mobileButtonSize = Math.max(0.85, Math.min(1.35, parsed.mobileButtonSize));
+      }
+      if (typeof parsed.mobileOpacity === 'number' && Number.isFinite(parsed.mobileOpacity)) {
+        defaults.mobileOpacity = Math.max(0.45, Math.min(1.0, parsed.mobileOpacity));
+      }
+      if (typeof parsed.leftHanded === 'boolean') {
+        defaults.leftHanded = parsed.leftHanded;
+      }
+      if (typeof parsed.vibration === 'boolean') {
+        defaults.vibration = parsed.vibration;
+      }
     }
   } catch {
     // Ignore storage read errors
@@ -144,6 +160,9 @@ export class HushEngine {
   private onStateChange: (snapshot: EngineSnapshot) => void;
   private onCooldownChange: (progress: number) => void;
   private onKeysChange: ((keys: ActiveKeysState) => void) | null;
+  private onHudTimersChange:
+    | ((callTenths: number, hideTenths: number, isHiding: boolean, alcoveOnCooldown: boolean) => void)
+    | null;
 
   private audio = new HushAudio();
   private environment: CaveEnvironmentRenderer;
@@ -218,6 +237,10 @@ export class HushEngine {
   private scoreSummary: ScoreSummary | null = null;
   private callCooldown = 0;
   private lastReportedCooldown = -1;
+  private lastCallTenths = -1;
+  private lastHideTenths = -1;
+  private lastIsHiding = false;
+  private lastAlcoveOnCd = false;
   private callPulseTimer = 0;
   private throwPulseTimer = 0;
   private pausePulseTimer = 0;
@@ -371,13 +394,15 @@ export class HushEngine {
     canvas: HTMLCanvasElement,
     onStateChange: (snapshot: EngineSnapshot) => void,
     onCooldownChange: (progress: number) => void,
-    onKeysChange?: (keys: ActiveKeysState) => void
+    onKeysChange?: (keys: ActiveKeysState) => void,
+    onHudTimersChange?: (callTenths: number, hideTenths: number, isHiding: boolean, alcoveOnCooldown: boolean) => void
   ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.onStateChange = onStateChange;
     this.onCooldownChange = onCooldownChange;
     this.onKeysChange = onKeysChange ?? null;
+    this.onHudTimersChange = onHudTimersChange ?? null;
     this.lowDetailMode = this.detectInitialLowDetail();
 
     this.saveState = loadSaveState();
@@ -507,6 +532,41 @@ export class HushEngine {
     if (rounded !== this.lastReportedCooldown) {
       this.lastReportedCooldown = rounded;
       this.onCooldownChange(rounded);
+    }
+  }
+
+  private emitHudTimers(): void {
+    if (!this.onHudTimersChange) return;
+    const callTenths = this.callCooldown > 0 ? Math.ceil(this.callCooldown * 10) : 0;
+    const isHiding = this.activeAlcove !== null;
+    const alcoveOnCd = this.alcoveCooldown > 0;
+    const hideTenths = isHiding
+      ? Math.max(0, Math.ceil(this.alcoveBreath * 10))
+      : alcoveOnCd
+        ? Math.max(0, Math.ceil(this.alcoveCooldown * 10))
+        : 0;
+    if (
+      callTenths !== this.lastCallTenths ||
+      hideTenths !== this.lastHideTenths ||
+      isHiding !== this.lastIsHiding ||
+      alcoveOnCd !== this.lastAlcoveOnCd
+    ) {
+      this.lastCallTenths = callTenths;
+      this.lastHideTenths = hideTenths;
+      this.lastIsHiding = isHiding;
+      this.lastAlcoveOnCd = alcoveOnCd;
+      this.onHudTimersChange(callTenths, hideTenths, isHiding, alcoveOnCd);
+    }
+  }
+
+  private vibrate(pattern: number | number[]): void {
+    if (!this.saveState.vibration) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // Ignore unsupported vibration calls
+      }
     }
   }
 
@@ -689,6 +749,33 @@ export class HushEngine {
     this.emitState();
   }
 
+  setMobileButtonSize(size: number): void {
+    this.saveState.mobileButtonSize = Math.max(0.85, Math.min(1.35, Math.round(size * 20) / 20));
+    this.persistSave();
+    this.emitState();
+  }
+
+  setMobileOpacity(opacity: number): void {
+    this.saveState.mobileOpacity = Math.max(0.45, Math.min(1.0, Math.round(opacity * 20) / 20));
+    this.persistSave();
+    this.emitState();
+  }
+
+  toggleLeftHanded(): void {
+    this.saveState.leftHanded = !this.saveState.leftHanded;
+    this.persistSave();
+    this.emitState();
+  }
+
+  toggleVibration(): void {
+    this.saveState.vibration = !this.saveState.vibration;
+    this.persistSave();
+    if (this.saveState.vibration) {
+      this.vibrate(20);
+    }
+    this.emitState();
+  }
+
   triggerCall(): void {
     if (this.screenMode !== 'playing' || this.callCooldown > 0) return;
 
@@ -712,7 +799,9 @@ export class HushEngine {
       age: 0,
     });
     this.audio.playCallTone();
+    this.vibrate(18);
     this.emitCooldown(1);
+    this.emitHudTimers();
     this.emitKeysIfChanged();
 
     // Occasional close face revealed by the returning call ring (shares the 2-per-level cap)
@@ -919,8 +1008,17 @@ export class HushEngine {
     this.pointer.y = Math.max(this.player.radius, Math.min(HEIGHT - this.player.radius, pt.y));
   };
 
+  private handleOrientationChange = (): void => {
+    this.releaseAllInputs();
+    this.resizeCanvas();
+  };
+
   private handlePointerEnd = (e: PointerEvent): void => {
-    if (e.pointerId === this.pointer.id || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
+    if (e.type === 'pointercancel') {
+      this.releaseAllInputs();
+      return;
+    }
+    if (e.pointerId === this.pointer.id || e.type === 'lostpointercapture') {
       this.pointer.active = false;
       this.pointer.id = null;
       this.emitKeysIfChanged();
@@ -936,7 +1034,7 @@ export class HushEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     window.addEventListener('resize', this.resizeCanvas);
-    window.addEventListener('orientationchange', this.resizeCanvas);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
     document.addEventListener('fullscreenchange', this.resizeCanvas);
     document.addEventListener('webkitfullscreenchange', this.resizeCanvas as EventListener);
     window.visualViewport?.addEventListener('resize', this.resizeCanvas);
@@ -964,7 +1062,7 @@ export class HushEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     window.removeEventListener('resize', this.resizeCanvas);
-    window.removeEventListener('orientationchange', this.resizeCanvas);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
     document.removeEventListener('fullscreenchange', this.resizeCanvas);
     document.removeEventListener('webkitfullscreenchange', this.resizeCanvas as EventListener);
     window.visualViewport?.removeEventListener('resize', this.resizeCanvas);
@@ -1630,6 +1728,7 @@ export class HushEngine {
     this.phantomSteps = { active: false, timer: 0, cooldown: 12 + Math.random() * 10, stepTimer: 0, side: 1 };
     this.mimicCall = { pending: false, timer: 0, cooldown: 4, hunterRef: null };
     this.emitCooldown(0);
+    this.emitHudTimers();
 
     this.levelElapsed = 0;
     this.edgeEvent.triggerAt = 12 + Math.random() * 16;
@@ -1674,7 +1773,9 @@ export class HushEngine {
     };
     this.pointer.active = false;
     this.keys.clear();
+    this.vibrate(this.saveState.reduceJumpscares ? 60 : [90, 40, 140]);
     this.audio.playCaughtSequence(this.saveState.reduceJumpscares);
+    this.emitHudTimers();
     this.emitState();
   }
 
@@ -2801,6 +2902,7 @@ export class HushEngine {
       this.alcoveBreath = Math.min(ALCOVE_BREATH_MAX, this.alcoveBreath + dt * 1.8);
       this.alcoveLowPulse = 0;
     }
+    this.emitHudTimers();
 
     const moveDx = this.player.x - prevPlayerX;
     const moveDy = this.player.y - prevPlayerY;
@@ -2933,6 +3035,7 @@ export class HushEngine {
       if (Math.hypot(this.player.x - ember.x, this.player.y - ember.y) <= this.player.radius + ember.radius + 2) {
         ember.collected = true;
         this.embersCollected += 1;
+        this.vibrate(22);
         if (this.embersCollected >= this.levelConfig.embers && !this.exitDoor.open) {
           this.exitDoor.open = true;
           this.exitDoor.openProgress = 0;
@@ -2964,6 +3067,7 @@ export class HushEngine {
       ) {
         this.goldenEmber.collected = true;
         this.goldenFound = true;
+        this.vibrate([25, 25, 45]);
         this.audio.playGoldenEmberPickup();
         for (let k = 0; k < 14; k++) {
           const ang = (k / 14) * Math.PI * 2;
@@ -2988,6 +3092,7 @@ export class HushEngine {
       if (Math.hypot(this.player.x - flask.x, this.player.y - flask.y) <= this.player.radius + flask.radius + 3) {
         flask.collected = true;
         this.player.lanternOil = Math.min(1.0, this.player.lanternOil + OIL_FLASK_REFILL);
+        this.vibrate(20);
         this.audio.playOilRefill();
         this.showToast('Lantern refilled.', 'pickup', 2.6);
       }
@@ -3002,6 +3107,7 @@ export class HushEngine {
       if (Math.hypot(this.player.x - p.x, this.player.y - p.y) <= this.player.radius + 9) {
         p.collected = true;
         this.pagesFound += 1;
+        this.vibrate(16);
         this.audio.playClothRustle(true);
         this.showToast(p.noteText, 'note', 5.2);
       }
@@ -4395,8 +4501,10 @@ export class HushEngine {
     this.renderBlackPools(lanternPos, flicker, oilScale);
     this.renderWetPrints(lanternPos, oilScale);
     this.renderLanternGroundPool(lanternPos, flicker, oilScale);
-    for (const hunter of this.hunters) {
-      this.renderHunterLongShadow(hunter, lanternPos, oilScale);
+    if (!this.lowDetailMode) {
+      for (const hunter of this.hunters) {
+        this.renderHunterLongShadow(hunter, lanternPos, oilScale);
+      }
     }
     this.renderObstacles(lanternPos, oilScale);
     this.renderExitDoor(lanternPos, oilScale);
@@ -4528,6 +4636,7 @@ export class HushEngine {
         this.lowDetailMode = true;
         if (this.dustMotes.length > 14) this.dustMotes.length = 14;
         if (this.waterDrops.length > 3) this.waterDrops.length = 3;
+        if (this.wetPrints.length > 24) this.wetPrints.length = 24;
       }
     } else if (this.slowFrameCount > 0 && rawDt < 0.022) {
       this.slowFrameCount -= 1;
