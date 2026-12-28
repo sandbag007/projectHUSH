@@ -152,6 +152,43 @@ export class HushAudio {
     }
   }
 
+  playStorySlideTurn(isJournal: boolean): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Soft low resonance
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isJournal ? 196 : 148, now);
+    osc.frequency.exponentialRampToValueAtTime(isJournal ? 112 : 88, now + (isJournal ? 0.9 : 0.6));
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(isJournal ? 0.065 : 0.045, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + (isJournal ? 1.05 : 0.72));
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.15);
+
+    // Subtle paper whisper for the torn journal page
+    if (isJournal && this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600, now);
+      filter.Q.value = 1.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(0.04, now + 0.05);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+      src.connect(filter);
+      filter.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.4);
+    }
+  }
+
   destroy(): void {
     if (this.ctx) {
       this.ctx.close().catch(() => {});
@@ -1721,6 +1758,13 @@ export class HushAudio {
 
     if (this.ambientGain) {
       this.ambientGain.gain.setTargetAtTime(ambientSilenceDuck, now, 0.08);
+    }
+
+    if (screenMode === 'story') {
+      player.nearness = 0;
+      this.droneGain.gain.setTargetAtTime(0.032 * ambientSilenceDuck, now, 0.35);
+      this.droneFilter.frequency.setTargetAtTime(108, now, 0.35);
+      return;
     }
 
     if (screenMode !== 'playing') {

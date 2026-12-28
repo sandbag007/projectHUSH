@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ControlsGuide } from './components/ControlsGuide';
 import { StoneButton } from './components/StoneButton';
-import { LEVELS, PAGES_PER_LEVEL, STONES_PER_LEVEL } from './game/constants';
+import { LEVELS, PAGES_PER_LEVEL, STONES_PER_LEVEL, STORY_SLIDES } from './game/constants';
 import { HushEngine } from './game/engine';
 import type { ActiveKeysState, EngineSnapshot } from './game/types';
 
@@ -28,6 +28,13 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   toastKind: null,
   toastId: 0,
   scoreSummary: null,
+  isTutorial: false,
+  tutorialStep: 0,
+  tutorialEmberCollected: false,
+  tutorialHighlight: null,
+  tutorialFeedback: null,
+  storySlide: 0,
+  storyFromMenu: false,
   saveState: {
     unlockedLevel: 0,
     volume: 0.85,
@@ -41,6 +48,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     mobileOpacity: 0.88,
     leftHanded: false,
     vibration: true,
+    tutorialCompleted: false,
   },
 };
 
@@ -265,11 +273,45 @@ export default function App() {
     toastKind,
     toastId,
     scoreSummary,
+    isTutorial,
+    tutorialStep,
+    tutorialEmberCollected,
+    tutorialHighlight,
+    tutorialFeedback,
+    storySlide,
+    storyFromMenu,
     saveState,
   } = snap;
 
   const isPlaying = screenMode === 'playing';
   const showStats = endOutcome === 'cleared' || endOutcome === 'won';
+  const currentStorySlide = STORY_SLIDES[Math.max(0, Math.min(STORY_SLIDES.length - 1, storySlide))];
+  const thumbSide = saveState.leftHanded ? 'right' : 'left';
+
+  let tutorialInstruction: string | null = null;
+  if (isTutorial) {
+    if (tutorialStep === 1) {
+      tutorialInstruction = isTouch
+        ? `Walk to the light — drag on the ${thumbSide} side`
+        : 'Walk to the light — use WASD or Arrow keys';
+    } else if (tutorialStep === 2) {
+      tutorialInstruction = isTouch
+        ? 'Creep past the sleeping shape — tap Hide to creep'
+        : 'Creep past the sleeping shape — hold Shift';
+    } else if (tutorialStep === 3) {
+      tutorialInstruction = isTouch
+        ? 'Call to reveal the hidden path — tap Call'
+        : 'Call to reveal the hidden path — press Space';
+    } else if (tutorialStep === 4) {
+      tutorialInstruction = isTouch
+        ? 'Throw a stone to distract it — tap Throw'
+        : 'Throw a stone to distract it — press F or right-click';
+    } else if (tutorialStep === 5) {
+      tutorialInstruction = tutorialEmberCollected
+        ? 'Enter the open door'
+        : 'Collect the glowing ember';
+    }
+  }
 
   return (
     <div className="hush-stage">
@@ -374,6 +416,7 @@ export default function App() {
             mobileButtonSize={saveState.mobileButtonSize}
             mobileOpacity={saveState.mobileOpacity}
             leftHanded={saveState.leftHanded}
+            tutorialHighlight={isTutorial ? tutorialHighlight : null}
             onToggleHidden={() => engineRef.current?.toggleControlsGuide()}
             onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
             onTouchHide={(active) => engineRef.current?.setTouchCreep(active)}
@@ -381,7 +424,18 @@ export default function App() {
             onCall={() => engineRef.current?.triggerCall()}
           />
 
-          {toastText && (
+          {isTutorial && tutorialInstruction && (
+            <div
+              className={`hush-tutorial-banner${isTouch ? ' hush-tutorial-banner-touch' : ''}`}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="hush-tutorial-text">{tutorialInstruction}</span>
+              {tutorialFeedback && <span className="hush-tutorial-feedback">{tutorialFeedback}</span>}
+            </div>
+          )}
+
+          {toastText && !isTutorial && (
             <div
               key={toastId}
               className={`absolute left-1/2 -translate-x-1/2 ${
@@ -401,6 +455,63 @@ export default function App() {
         </div>
       )}
 
+      {/* Story Intro Overlay */}
+      {screenMode === 'story' && (
+        <div
+          className="hush-story-overlay"
+          role="button"
+          tabIndex={0}
+          aria-label="Advance story"
+          onClick={() => engineRef.current?.advanceStory()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              engineRef.current?.advanceStory();
+            }
+          }}
+        >
+          <div className="hush-safe-top-right z-[16]">
+            <StoneButton
+              variant="sm"
+              className="hush-story-skip"
+              aria-label={storyFromMenu ? 'Skip story and return to menu' : 'Skip story and begin tutorial'}
+              onClick={(e) => {
+                e.stopPropagation();
+                e.currentTarget.blur();
+                engineRef.current?.skipStory();
+              }}
+            >
+              Skip
+            </StoneButton>
+          </div>
+
+          <div className="hush-story-content" key={storySlide}>
+            {currentStorySlide.isJournal ? (
+              <div className="hush-story-journal">
+                <span className="hush-story-journal-label">{currentStorySlide.label}</span>
+                <p className="hush-story-journal-text">“{currentStorySlide.text}”</p>
+              </div>
+            ) : (
+              <p className="hush-story-text">{currentStorySlide.text}</p>
+            )}
+          </div>
+
+          <div className="hush-story-footer" aria-hidden="true">
+            <div className="hush-story-dots">
+              {STORY_SLIDES.map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`hush-story-dot${idx === storySlide ? ' hush-story-dot-active' : ''}`}
+                />
+              ))}
+            </div>
+            <span className="hush-story-hint">
+              {isTouch ? 'Tap to continue' : 'Click or press Enter to continue'}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Main Menu */}
       {screenMode === 'mainMenu' && (
         <div className="hush-overlay">
@@ -411,19 +522,31 @@ export default function App() {
               className="w-full"
               onClick={(e) => {
                 e.currentTarget.blur();
-                transitionTo(() => engineRef.current?.startUnlockedLevel());
+                transitionTo(() => engineRef.current?.startFromMenu());
               }}
             >
               Start
             </StoneButton>
             <StoneButton
               className="w-full"
+              disabled={!saveState.tutorialCompleted}
+              aria-label={saveState.tutorialCompleted ? 'Levels' : 'Levels locked until tutorial is completed'}
               onClick={(e) => {
                 e.currentTarget.blur();
+                if (!saveState.tutorialCompleted) return;
                 transitionTo(() => engineRef.current?.showScreen('levels'));
               }}
             >
-              Levels
+              {saveState.tutorialCompleted ? 'Levels' : 'Levels · Locked'}
+            </StoneButton>
+            <StoneButton
+              className="w-full"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                transitionTo(() => engineRef.current?.startStory(true));
+              }}
+            >
+              Story
             </StoneButton>
             <StoneButton
               className="w-full"
@@ -731,7 +854,7 @@ export default function App() {
                 transitionTo(() => engineRef.current?.restartLevel());
               }}
             >
-              Restart Level
+              {isTutorial ? 'Restart Tutorial' : 'Restart Level'}
             </StoneButton>
             <StoneButton
               className="w-full"

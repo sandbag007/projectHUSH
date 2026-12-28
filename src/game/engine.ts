@@ -30,6 +30,7 @@ import {
   STONE_LURE_RING_MAX,
   STONE_MAX_THROW_DIST,
   STONES_PER_LEVEL,
+  STORY_SLIDES,
   WIDTH,
 } from './constants';
 import {
@@ -83,6 +84,7 @@ import type {
   ScreenMode,
   SurfaceType,
   ThrownStone,
+  TutorialHighlight,
   WaterDrop,
   WaterRipple,
   WetPrint,
@@ -104,6 +106,7 @@ function loadSaveState(): SaveState {
     mobileOpacity: 0.88,
     leftHanded: false,
     vibration: true,
+    tutorialCompleted: false,
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -146,6 +149,9 @@ function loadSaveState(): SaveState {
       }
       if (typeof parsed.vibration === 'boolean') {
         defaults.vibration = parsed.vibration;
+      }
+      if (typeof parsed.tutorialCompleted === 'boolean') {
+        defaults.tutorialCompleted = parsed.tutorialCompleted;
       }
     }
   } catch {
@@ -245,6 +251,16 @@ export class HushEngine {
   private throwPulseTimer = 0;
   private pausePulseTimer = 0;
   private lastKeySignature = '';
+
+  private isTutorial = false;
+  private tutorialStep = 0;
+  private tutorialPathRevealed = false;
+  private tutorialStoneTimer = 0;
+  private tutorialWakeResetTimer = 0;
+  private tutorialFeedback: string | null = null;
+  private tutorialFeedbackTimer = 0;
+  private storySlide = 0;
+  private storyFromMenu = false;
 
   private nextCreakCooldown = 1.6;
   private nextEmberCrackle = 0.3;
@@ -467,6 +483,16 @@ export class HushEngine {
     this.canvas.style.filter = `brightness(${this.saveState.brightness})`;
   }
 
+  private getTutorialHighlight(): TutorialHighlight {
+    if (!this.isTutorial) return null;
+    if (this.tutorialStep === 1) return 'move';
+    if (this.tutorialStep === 2) return 'creep';
+    if (this.tutorialStep === 3) return 'call';
+    if (this.tutorialStep === 4) return 'throwStone';
+    if (this.tutorialStep === 5) return this.embersCollected >= 1 ? 'door' : 'ember';
+    return null;
+  }
+
   private emitState(): void {
     this.onStateChange({
       screenMode: this.screenMode,
@@ -483,6 +509,13 @@ export class HushEngine {
       toastKind: this.toastKind,
       toastId: this.toastId,
       scoreSummary: this.scoreSummary,
+      isTutorial: this.isTutorial,
+      tutorialStep: this.tutorialStep,
+      tutorialEmberCollected: this.isTutorial && this.embersCollected >= 1,
+      tutorialHighlight: this.getTutorialHighlight(),
+      tutorialFeedback: this.tutorialFeedback,
+      storySlide: this.storySlide,
+      storyFromMenu: this.storyFromMenu,
       saveState: {
         ...this.saveState,
         bestScores: [...this.saveState.bestScores],
@@ -616,6 +649,177 @@ export class HushEngine {
     this.emitKeysIfChanged();
   }
 
+  private setupTutorialChamber(): void {
+    this.currentLevel = 0;
+    this.levelConfig = {
+      hunters: 1,
+      embers: 1,
+      rocks: 0,
+      hunterSpeed: 54,
+      fadeDuration: 3.4,
+      title: 'Tutorial',
+    };
+
+    this.player.x = 400;
+    this.player.y = 468;
+    this.player.walkPhase = 0;
+    this.player.strideActive = 0;
+    this.player.facingAngle = -Math.PI / 2;
+    this.player.crouch = 0;
+    this.player.breathPhase = 0;
+    this.player.lanternOil = 1.0;
+    this.player.nearness = 0;
+    this.player.screamCooldown = 0;
+    this.player.spotCooldown = 0;
+    this.player.pendingGaspTimer = 0;
+    this.player.coveringMouth = 0;
+    this.player.nextRapidBreath = 1.2;
+    this.player.nextWhimper = 2.0;
+    this.player.wasNearCreature = false;
+    this.updateLanternWorldPos();
+
+    this.exitDoor.x = 400;
+    this.exitDoor.y = 48;
+    this.exitDoor.open = false;
+    this.exitDoor.openProgress = 0;
+
+    // Safe small cave framed by soft natural boulders around a guided corridor
+    const wallSpecs: Array<[number, number, number, number]> = [
+      // Left wall
+      [182, 470, 56, 701],
+      [172, 385, 58, 702],
+      [168, 295, 58, 703],
+      [172, 205, 56, 704],
+      [182, 118, 56, 705],
+      // Right wall
+      [618, 470, 56, 711],
+      [628, 385, 58, 712],
+      [632, 295, 58, 713],
+      [628, 205, 56, 714],
+      [618, 118, 56, 715],
+      // Narrow archway boulders hinting at the hidden path ahead
+      [278, 198, 44, 721],
+      [522, 198, 44, 722],
+      // Small side rocks for depth
+      [268, 360, 28, 731],
+      [536, 392, 30, 732],
+    ];
+    this.obstacles = wallSpecs.map(([x, y, r, seed]) => createFallingBoulder(x, y, r, seed));
+    this.environment.precacheObstacles(this.obstacles);
+
+    this.gravelPatches = [];
+    this.looseBeams = [];
+    this.boneClusters = [];
+    this.collapsingRocks = [];
+    this.oilFlasks = [];
+    this.alcoves = [];
+    this.goldenEmber = null;
+    this.pages = [];
+    this.blackPools = [];
+
+    this.embers = [
+      {
+        x: 400,
+        y: 122,
+        radius: EMBER_RADIUS,
+        collected: false,
+        phase: 0.4,
+        sparkTimer: 0.2,
+      },
+    ];
+
+    const mottles: HunterMottle[] = [];
+    for (let m = 0; m < 6; m++) {
+      mottles.push({
+        x: -9 + Math.random() * 16,
+        y: (Math.random() - 0.5) * 6,
+        rx: 1.4 + Math.random() * 1.8,
+        ry: 0.9 + Math.random() * 1.3,
+        dark: Math.random() > 0.35,
+      });
+    }
+    const tutHunter: Hunter = {
+      x: 356,
+      y: 282,
+      radius: 10,
+      angle: 0.15,
+      headAngle: 0.15,
+      headTilt: 0.34,
+      wanderAngle: 0.15,
+      wanderTimer: 3,
+      burstActive: false,
+      burstTimer: 0.8,
+      listenTimer: 0,
+      target: null,
+      investigateTimer: 0,
+      litTimer: 0.8,
+      breathPhase: 0,
+      nextBreathAudio: 1.8,
+      nextClickAudio: 1.5,
+      nextGrowlAudio: 5.0,
+      fingerTapPhase: 0,
+      earPhase: 0,
+      jawOpen: 0.06,
+      moveAmount: 0,
+      mottles,
+      limbs: [],
+      sleeping: true,
+    };
+    tutHunter.limbs = this.createHunterLimbs(tutHunter);
+    this.hunters = [tutHunter];
+
+    this.initAmbientParticles();
+
+    this.embersCollected = 0;
+    this.pagesFound = 0;
+    this.stonesLeft = STONES_PER_LEVEL;
+    this.callsUsed = 0;
+    this.goldenFound = false;
+    this.activeAlcove = null;
+    this.alcoveBreath = ALCOVE_BREATH_MAX;
+    this.alcoveCooldown = 0;
+    this.alcoveLowPulse = 0;
+    this.scoreSummary = null;
+    this.thrownStones.length = 0;
+    this.breathPuffs.length = 0;
+    this.breathPuffTimer = 0.65;
+    this.fallingPebbles.length = 0;
+    this.playerWetTimer = 0;
+    this.limpTimer = 0;
+    this.wasVeryCloseToHunter = false;
+    this.rings.length = 0;
+    this.caveWaves.length = 0;
+    this.wetPrints.length = 0;
+    this.callCooldown = 0;
+    this.callPulseTimer = 0;
+    this.throwPulseTimer = 0;
+    this.pausePulseTimer = 0;
+    this.ambientSilenceDuck = 1;
+    this.lanternDim = 0;
+    this.shakeTimer = 0;
+    this.shakeIntensity = 0;
+    this.stumbleVelX = 0;
+    this.stumbleVelY = 0;
+    this.stumbleTimer = 0;
+    this.levelEventCount = 0;
+    this.eventCooldown = 999;
+    this.ceilingDrop = { phase: 'idle', timer: 0, x: 0, y: 0, dropTimer: 0, dust: [] };
+    this.boulderHand = { phase: 'idle', timer: 0, ox: 0, oy: 0, baseX: 0, baseY: 0, angle: 0, reach: 0 };
+    this.ringFace = { phase: 'idle', timer: 0, x: 0, y: 0, angle: 0 };
+    this.longSilence = { timer: 0, cooldown: 999 };
+    this.phantomSteps = { active: false, timer: 0, cooldown: 999, stepTimer: 0, side: 1 };
+    this.mimicCall = { pending: false, timer: 0, cooldown: 999, hunterRef: null };
+    this.edgeEvent.triggered = true;
+    this.edgeEvent.active = false;
+    this.toastText = null;
+    this.toastKind = null;
+    this.toastTimer = 0;
+    this.levelElapsed = 0;
+    this.emitCooldown(0);
+    this.emitHudTimers();
+    this.releaseAllInputs();
+  }
+
   triggerStoneThrow(targetX?: number, targetY?: number): void {
     if (this.screenMode !== 'playing' || this.stonesLeft <= 0) return;
 
@@ -640,6 +844,17 @@ export class HushEngine {
     const landX = Math.max(24, Math.min(WIDTH - 24, this.player.x + Math.cos(dirAngle) * clampedDist));
     const landY = Math.max(24, Math.min(HEIGHT - 24, this.player.y + Math.sin(dirAngle) * clampedDist));
 
+    // In tutorial Step 4, steer any throw cleanly toward the open right lure spot so the creature always moves off the ember
+    let finalLandX = landX;
+    let finalLandY = landY;
+    if (this.isTutorial && this.tutorialStep === 4) {
+      const h = this.hunters[0];
+      if (!h || Math.hypot(finalLandX - h.x, finalLandY - h.y) < 70 || finalLandX < 430) {
+        finalLandX = 524;
+        finalLandY = 148;
+      }
+    }
+
     // If hiding in an alcove, tossing a stone slips it right past the lip
     if (this.activeAlcove) {
       this.activeAlcove = null;
@@ -651,8 +866,8 @@ export class HushEngine {
     this.thrownStones.push({
       startX: this.player.x,
       startY: this.player.y,
-      targetX: landX,
-      targetY: landY,
+      targetX: finalLandX,
+      targetY: finalLandY,
       x: this.player.x,
       y: this.player.y,
       age: 0,
@@ -682,7 +897,17 @@ export class HushEngine {
   }
 
   showScreen(mode: ScreenMode): void {
+    // Keep the level menu locked until the compulsory tutorial is finished
+    if (mode === 'levels' && !this.saveState.tutorialCompleted) {
+      return;
+    }
     this.screenMode = mode;
+    if (mode === 'mainMenu') {
+      this.isTutorial = false;
+      this.tutorialStep = 0;
+      this.tutorialFeedback = null;
+      this.tutorialFeedbackTimer = 0;
+    }
     this.releaseAllInputs();
     this.audio.applyVolume(this.saveState, this.screenMode);
     this.emitState();
@@ -693,7 +918,70 @@ export class HushEngine {
     this.showScreen('settings');
   }
 
+  startFromMenu(): void {
+    this.audio.init(this.saveState, 'story');
+    if (!this.saveState.tutorialCompleted) {
+      this.startStory(false);
+    } else {
+      this.startUnlockedLevel();
+    }
+  }
+
+  startStory(fromMenu: boolean): void {
+    this.storySlide = 0;
+    this.storyFromMenu = fromMenu;
+    this.isTutorial = false;
+    this.tutorialStep = 0;
+    this.audio.init(this.saveState, 'story');
+    this.showScreen('story');
+    this.audio.playStorySlideTurn(false);
+  }
+
+  advanceStory(): void {
+    if (this.screenMode !== 'story') return;
+    if (this.storySlide < STORY_SLIDES.length - 1) {
+      this.storySlide += 1;
+      this.audio.playStorySlideTurn(Boolean(STORY_SLIDES[this.storySlide]?.isJournal));
+      this.emitState();
+    } else {
+      this.finishStory();
+    }
+  }
+
+  skipStory(): void {
+    if (this.screenMode !== 'story') return;
+    this.finishStory();
+  }
+
+  private finishStory(): void {
+    if (this.storyFromMenu && this.saveState.tutorialCompleted) {
+      this.showScreen('mainMenu');
+    } else {
+      this.startTutorial();
+    }
+  }
+
+  startTutorial(): void {
+    this.isTutorial = true;
+    this.tutorialStep = 1;
+    this.tutorialPathRevealed = false;
+    this.tutorialStoneTimer = 0;
+    this.tutorialWakeResetTimer = 0;
+    this.tutorialFeedback = null;
+    this.tutorialFeedbackTimer = 0;
+    this.audio.init(this.saveState, 'playing');
+    this.setupTutorialChamber();
+    this.showScreen('playing');
+    this.audio.resetBeatTimer();
+  }
+
   startLevel(levelIndex: number): void {
+    if (!this.saveState.tutorialCompleted) {
+      this.startTutorial();
+      return;
+    }
+    this.isTutorial = false;
+    this.tutorialStep = 0;
     this.audio.init(this.saveState, 'playing');
     this.setupLevel(levelIndex);
     this.showScreen('playing');
@@ -705,7 +993,11 @@ export class HushEngine {
   }
 
   restartLevel(): void {
-    this.startLevel(this.currentLevel);
+    if (this.isTutorial) {
+      this.startTutorial();
+    } else {
+      this.startLevel(this.currentLevel);
+    }
   }
 
   continueFromEnd(): void {
@@ -804,6 +1096,28 @@ export class HushEngine {
     this.emitHudTimers();
     this.emitKeysIfChanged();
 
+    if (this.isTutorial && this.tutorialStep === 3) {
+      this.tutorialPathRevealed = true;
+      this.tutorialStep = 4;
+      this.tutorialFeedback = null;
+      this.tutorialFeedbackTimer = 0;
+      const h = this.hunters[0];
+      if (h) {
+        h.sleeping = false;
+        h.x = 398;
+        h.y = 148;
+        h.litTimer = 3.2;
+        h.target = null;
+        h.investigateTimer = 0;
+        h.wanderAngle = Math.PI * 0.5;
+        h.angle = Math.PI * 0.5;
+      }
+      for (const ob of this.obstacles) {
+        ob.litTimer = Math.max(ob.litTimer, 3.0);
+      }
+      this.emitState();
+    }
+
     // Occasional close face revealed by the returning call ring (shares the 2-per-level cap)
     if (
       this.canTriggerLevelEvent(this.player.x, this.player.y) &&
@@ -861,6 +1175,14 @@ export class HushEngine {
         this.showScreen('playing');
         return;
       }
+    }
+
+    if (this.screenMode === 'story') {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        this.advanceStory();
+      }
+      return;
     }
 
     if (this.screenMode !== 'playing') return;
@@ -2689,6 +3011,7 @@ export class HushEngine {
 
     if (
       this.screenMode === 'mainMenu' ||
+      this.screenMode === 'story' ||
       this.screenMode === 'levels' ||
       this.screenMode === 'howto' ||
       (this.screenMode === 'settings' && this.settingsReturnTo === 'mainMenu')
@@ -2783,11 +3106,46 @@ export class HushEngine {
       this.emitKeysIfChanged();
     }
 
-    const minOil = this.currentLevel >= 1 ? 0.34 : 0.42;
-    this.player.lanternOil = Math.max(minOil, this.player.lanternOil - dt * 0.0095);
+    const minOil = this.isTutorial ? 1.0 : this.currentLevel >= 1 ? 0.34 : 0.42;
+    this.player.lanternOil = this.isTutorial ? 1.0 : Math.max(minOil, this.player.lanternOil - dt * 0.0095);
     this.player.breathPhase += dt * (2.2 + this.player.nearness * 5.2);
 
+    if (this.isTutorial) {
+      if (this.tutorialFeedbackTimer > 0) {
+        this.tutorialFeedbackTimer = Math.max(0, this.tutorialFeedbackTimer - dt);
+        if (this.tutorialFeedbackTimer === 0 && this.tutorialFeedback !== null) {
+          this.tutorialFeedback = null;
+          this.emitState();
+        }
+      }
+      if (this.tutorialWakeResetTimer > 0) {
+        this.tutorialWakeResetTimer = Math.max(0, this.tutorialWakeResetTimer - dt);
+        if (this.tutorialWakeResetTimer === 0 && this.tutorialStep === 2 && this.hunters[0]) {
+          this.hunters[0].sleeping = true;
+          this.hunters[0].target = null;
+          this.hunters[0].investigateTimer = 0;
+          this.hunters[0].x = 356;
+          this.hunters[0].y = 282;
+        }
+      }
+      if (this.tutorialStoneTimer > 0) {
+        this.tutorialStoneTimer = Math.max(0, this.tutorialStoneTimer - dt);
+        if (this.tutorialStoneTimer === 0 && this.tutorialStep === 4) {
+          this.tutorialStep = 5;
+          this.tutorialFeedback = null;
+          this.tutorialFeedbackTimer = 0;
+          this.emitState();
+        }
+      }
+      // Always keep at least 1 stone ready during tutorial Step 4
+      if (this.tutorialStep === 4 && this.stonesLeft <= 0 && this.thrownStones.length === 0) {
+        this.stonesLeft = 1;
+        this.emitState();
+      }
+    }
+
     if (
+      !this.isTutorial &&
       !this.edgeEvent.triggered &&
       this.levelElapsed >= this.edgeEvent.triggerAt &&
       this.canTriggerLevelEvent(this.player.x, this.player.y)
@@ -3016,10 +3374,13 @@ export class HushEngine {
             hitPatches: new Set(),
           });
           for (const hunter of this.hunters) {
-            if (Math.hypot(hunter.x - stone.x, hunter.y - stone.y) <= STONE_LURE_RADIUS) {
+            if (Math.hypot(hunter.x - stone.x, hunter.y - stone.y) <= STONE_LURE_RADIUS || this.isTutorial) {
               this.alertHunterToSound(hunter, stone.x, stone.y, true);
-              hunter.investigateTimer = 8.0;
+              hunter.investigateTimer = this.isTutorial ? 16.0 : 8.0;
             }
+          }
+          if (this.isTutorial && this.tutorialStep === 4 && this.tutorialStoneTimer <= 0) {
+            this.tutorialStoneTimer = 0.65;
           }
         }
       } else {
@@ -3041,6 +3402,39 @@ export class HushEngine {
           this.exitDoor.openProgress = 0;
           this.spawnDoorDust();
           this.audio.playDoorGrind(this.player, this.exitDoor.x, this.exitDoor.y);
+          if (this.isTutorial) {
+            this.emitState();
+          }
+        }
+      }
+    }
+
+    // Tutorial step progression (Steps 1 & 2)
+    if (this.isTutorial) {
+      if (this.tutorialStep === 1 && Math.hypot(this.player.x - 400, this.player.y - 368) <= 36) {
+        this.tutorialStep = 2;
+        this.tutorialFeedback = null;
+        this.tutorialFeedbackTimer = 0;
+        this.emitState();
+      } else if (this.tutorialStep === 2) {
+        const sleeper = this.hunters[0];
+        if (
+          sleeper &&
+          !sleeper.sleeping &&
+          this.tutorialWakeResetTimer <= 0
+        ) {
+          this.tutorialFeedback = 'Too loud — creep past slowly';
+          this.tutorialFeedbackTimer = 2.6;
+          this.tutorialWakeResetTimer = 1.2;
+          this.player.x = 400;
+          this.player.y = 356;
+          this.updateLanternWorldPos();
+          this.emitState();
+        } else if (this.player.y <= 228 && (!sleeper || sleeper.sleeping)) {
+          this.tutorialStep = 3;
+          this.tutorialFeedback = null;
+          this.tutorialFeedbackTimer = 0;
+          this.emitState();
         }
       }
     }
@@ -3119,6 +3513,17 @@ export class HushEngine {
       Math.abs(this.player.x - this.exitDoor.x) <= this.exitDoor.width / 2 + this.player.radius &&
       this.player.y <= this.exitDoor.y + this.exitDoor.height / 2 + this.player.radius
     ) {
+      if (this.isTutorial) {
+        this.saveState.tutorialCompleted = true;
+        this.persistSave();
+        this.isTutorial = false;
+        this.tutorialStep = 0;
+        this.tutorialFeedback = null;
+        this.tutorialFeedbackTimer = 0;
+        this.audio.playGoldenEmberPickup();
+        this.startLevel(0);
+        return;
+      }
       this.edgeEvent.active = false;
       const parTime = LEVEL_PAR_TIMES[this.currentLevel] ?? 90;
       const timeStar = this.levelElapsed <= parTime;
@@ -3460,12 +3865,24 @@ export class HushEngine {
         !this.activeAlcove &&
         Math.hypot(this.player.x - hunter.x, this.player.y - hunter.y) <= this.player.radius + hunter.radius
       ) {
-        this.triggerCaught(hunter);
-        return;
+        if (this.isTutorial) {
+          // Player cannot be caught during the tutorial — gently nudge apart
+          const dx = this.player.x - hunter.x;
+          const dy = this.player.y - hunter.y;
+          const d = Math.hypot(dx, dy) || 1;
+          this.player.x = hunter.x + (dx / d) * (this.player.radius + hunter.radius + 10);
+          this.player.y = hunter.y + (dy / d) * (this.player.radius + hunter.radius + 10);
+          this.updateLanternWorldPos();
+        } else {
+          this.triggerCaught(hunter);
+          return;
+        }
       }
     }
 
-    this.updateAtmosphereEvents(dt, movedDist > 0.05);
+    if (!this.isTutorial) {
+      this.updateAtmosphereEvents(dt, movedDist > 0.05);
+    }
     this.updateCharacterReactions(dt);
   }
 
@@ -3920,12 +4337,15 @@ export class HushEngine {
     ctx.fillStyle = 'rgba(215, 226, 236, 0.62)';
     ctx.font = '12px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`Pages ${this.pagesFound}/${PAGES_PER_LEVEL}`, padL + 2, topY + 19);
+    if (!this.isTutorial) {
+      ctx.fillText(`Pages ${this.pagesFound}/${PAGES_PER_LEVEL}`, padL + 2, topY + 19);
+    }
 
-    // Compact stone pips right under Pages label
+    const stoneRowOffset = this.isTutorial ? 19 : 33;
+    // Compact stone pips
     for (let i = 0; i < STONES_PER_LEVEL; i++) {
       const sx = padL + 6 + i * 12;
-      const sy = topY + 33;
+      const sy = topY + stoneRowOffset;
       ctx.beginPath();
       ctx.ellipse(sx, sy, 3.6, 2.5, 0.2, 0, Math.PI * 2);
       if (i < this.stonesLeft) {
@@ -3939,13 +4359,17 @@ export class HushEngine {
     }
     ctx.fillStyle = 'rgba(205, 218, 228, 0.56)';
     ctx.font = '11px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`Stones ${this.stonesLeft}/${STONES_PER_LEVEL}`, padL + 42, topY + 36);
+    ctx.fillText(`Stones ${this.stonesLeft}/${STONES_PER_LEVEL}`, padL + 42, topY + stoneRowOffset + 3);
 
     ctx.font = '12px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = 'rgba(215, 226, 236, 0.58)';
     ctx.textAlign = 'right';
     // Sit neatly to the left of the Pause button inside the safe top-right corner
-    ctx.fillText(`Level ${this.currentLevel + 1}/${LEVELS.length}`, this.view.cssW - padR - 98, topY + 10);
+    ctx.fillText(
+      this.isTutorial ? `Tutorial ${this.tutorialStep}/5` : `Level ${this.currentLevel + 1}/${LEVELS.length}`,
+      this.view.cssW - padR - 98,
+      topY + 10
+    );
   }
 
   private drawHookedFingers(
@@ -4442,6 +4866,190 @@ export class HushEngine {
     }
   }
 
+  private renderStoryBackdrop(): void {
+    const ctx = this.ctx;
+    const t = this.visualTime;
+    const slide = this.storySlide;
+    const flicker = this.getLanternFlicker();
+
+    // Slowly drifting dark cave depth layers tailored per slide
+    const driftSpeed = slide === 2 ? 0.22 : 0.14;
+    const camX = Math.sin(t * driftSpeed + slide * 1.4) * 140;
+    const camY = slide === 2 ? (t * 26) % 240 : Math.cos(t * 0.1 + slide) * 85;
+    this.drawParallaxLayers(ctx, false, camX, camY, slide === 3 ? 1.15 : 1.55, this.view);
+    this.renderDistantMist();
+
+    // Slide-specific dark atmospheric focal point
+    if (slide === 0) {
+      // Distant cavern entrance fading into cool slate mist
+      const g = ctx.createRadialGradient(400, 230, 12, 400, 230, 310);
+      g.addColorStop(0, 'rgba(130, 168, 186, 0.2)');
+      g.addColorStop(0.55, 'rgba(42, 62, 74, 0.08)');
+      g.addColorStop(1, 'rgba(4, 7, 10, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      this.renderDriftingDust({ x: 400, y: 230 }, 0.9);
+      this.renderWaterDropsAndRipples({ x: 400, y: 230 }, 0.8);
+    } else if (slide === 1) {
+      // Explorer's warm lantern light drifting quietly across damp rock
+      const lx = 260 + Math.sin(t * 0.32) * 115;
+      const ly = 335 + Math.cos(t * 0.24) * 42;
+      const poolR = 175 * flicker;
+      const pool = ctx.createRadialGradient(lx, ly, 6, lx, ly, poolR);
+      pool.addColorStop(0, 'rgba(255, 206, 122, 0.26)');
+      pool.addColorStop(0.45, 'rgba(218, 126, 38, 0.1)');
+      pool.addColorStop(1, 'rgba(60, 28, 10, 0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath();
+      ctx.arc(lx, ly, poolR, 0, Math.PI * 2);
+      ctx.fill();
+      this.renderDriftingDust({ x: lx, y: ly }, 1.1);
+      this.renderWaterDropsAndRipples({ x: lx, y: ly }, 0.85);
+    } else if (slide === 2) {
+      // Broken rope swaying softly from the ceiling into a deep shaft
+      const sway = Math.sin(t * 0.85) * 16;
+      const midX = 400 + sway * 0.45;
+      const endX = 400 + sway;
+      const endY = 235 + Math.sin(t * 1.1) * 4;
+      const shaft = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+      shaft.addColorStop(0, 'rgba(110, 146, 168, 0.12)');
+      shaft.addColorStop(0.5, 'rgba(10, 16, 22, 0.2)');
+      shaft.addColorStop(1, 'rgba(4, 7, 10, 0.72)');
+      ctx.fillStyle = shaft;
+      ctx.fillRect(this.view.minX, this.view.minY, this.view.w, this.view.h);
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(164, 142, 112, 0.78)';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(400, this.view.minY - 10);
+      ctx.quadraticCurveTo(midX, 115, endX, endY);
+      ctx.stroke();
+
+      // Frayed loose strands at the snapped tip
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = 'rgba(182, 158, 124, 0.62)';
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(endX + i * 1.2, endY);
+        ctx.quadraticCurveTo(endX + i * 6 + sway * 0.25, endY + 14, endX + i * 9 + sway * 0.4, endY + 26 + Math.abs(i) * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      this.renderDriftingDust({ x: 400, y: 200 }, 0.9);
+      this.renderWaterDropsAndRipples({ x: 400, y: 220 }, 0.75);
+    } else {
+      // Focused dim lantern beam falling over dark stone for the torn journal page
+      const glow = ctx.createRadialGradient(400, 300, 18, 400, 300, 290 * flicker);
+      glow.addColorStop(0, 'rgba(232, 214, 174, 0.2)');
+      glow.addColorStop(0.5, 'rgba(92, 116, 128, 0.08)');
+      glow.addColorStop(1, 'rgba(4, 7, 10, 0.45)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(this.view.minX, this.view.minY, this.view.w, this.view.h);
+      this.renderDriftingDust({ x: 400, y: 300 }, 0.75);
+    }
+
+    // Subtle dark vignette so story copy stays crisp and readable
+    const vig = ctx.createRadialGradient(400, 300, 120, 400, 300, 560);
+    vig.addColorStop(0, 'rgba(4, 7, 10, 0)');
+    vig.addColorStop(1, 'rgba(2, 4, 6, 0.72)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(this.view.minX, this.view.minY, this.view.w, this.view.h);
+  }
+
+  private renderTutorialGuides(): void {
+    const ctx = this.ctx;
+    const t = this.visualTime;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.6);
+
+    ctx.save();
+    if (this.tutorialStep === 1) {
+      // Warm light beacon on the floor ahead
+      const r = 46 + pulse * 10;
+      const g = ctx.createRadialGradient(400, 368, 4, 400, 368, r);
+      g.addColorStop(0, 'rgba(255, 224, 146, 0.52)');
+      g.addColorStop(0.45, 'rgba(244, 168, 68, 0.22)');
+      g.addColorStop(1, 'rgba(244, 168, 68, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(400, 368, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 222, 138, ${(0.38 + pulse * 0.3).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(400, 368, 22 + pulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (this.tutorialStep === 2) {
+      // Soft dashed safe arc curving around the right side of the sleeping shape
+      ctx.strokeStyle = `rgba(128, 214, 206, ${(0.32 + pulse * 0.26).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 7]);
+      ctx.beginPath();
+      ctx.moveTo(400, 368);
+      ctx.quadraticCurveTo(492, 288, 400, 216);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Quiet ring at the safe checkpoint behind the sleeping shape
+      ctx.strokeStyle = `rgba(128, 214, 206, ${(0.4 + pulse * 0.28).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(400, 214, 16 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.tutorialStep === 3) {
+      // Soft echo hint around the player showing Call will reveal the path
+      const ringR = 24 + ((t * 36) % 72);
+      const ringA = Math.max(0, 1 - (ringR - 24) / 72) * 0.45;
+      ctx.strokeStyle = `rgba(126, 218, 212, ${ringA.toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(this.player.x, this.player.y, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.tutorialStep === 4) {
+      // Soft lure target spot off to the right side of the creature
+      ctx.strokeStyle = `rgba(255, 216, 134, ${(0.38 + pulse * 0.32).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.arc(524, 148, 20 + pulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = `rgba(255, 216, 134, ${(0.18 + pulse * 0.14).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(524, 148, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.tutorialStep === 5) {
+      // Warm guide around the ember (or the open door once collected)
+      const targetX = this.embersCollected >= 1 ? this.exitDoor.x : 400;
+      const targetY = this.embersCollected >= 1 ? this.exitDoor.y + 18 : 122;
+      const rg = ctx.createRadialGradient(targetX, targetY, 4, targetX, targetY, 40 + pulse * 8);
+      rg.addColorStop(0, 'rgba(255, 204, 108, 0.38)');
+      rg.addColorStop(1, 'rgba(255, 174, 72, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(targetX, targetY, 40 + pulse * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Once the path has been revealed in Step 3, keep subtle pale stepping lines visible
+    if (this.tutorialPathRevealed) {
+      ctx.strokeStyle = 'rgba(136, 208, 204, 0.28)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(400, 214);
+      ctx.lineTo(400, 128);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
   private render(): void {
     const rect = this.canvas.getBoundingClientRect();
     const liveDpr = Math.min(2, window.devicePixelRatio || 1);
@@ -4465,6 +5073,11 @@ export class HushEngine {
 
     // 2. Apply single uniform scale + centering transform (no stretching, no black bars)
     ctx.setTransform(v.dpr * v.scale, 0, 0, v.dpr * v.scale, v.dpr * v.offsetX, v.dpr * v.offsetY);
+
+    if (this.screenMode === 'story') {
+      this.renderStoryBackdrop();
+      return;
+    }
 
     if (
       this.screenMode === 'mainMenu' ||
@@ -4522,6 +5135,9 @@ export class HushEngine {
     this.renderPages(lanternPos, oilScale);
     renderOilFlasks(ctx, this.oilFlasks, lanternPos, oilScale, this.visualTime, this.levelConfig.fadeDuration);
     renderGoldenEmber(ctx, this.goldenEmber, lanternPos, oilScale, this.visualTime, this.levelConfig.fadeDuration);
+    if (this.isTutorial) {
+      this.renderTutorialGuides();
+    }
     this.renderEmbersAndHud();
 
     for (const hunter of this.hunters) {

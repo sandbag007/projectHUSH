@@ -1,5 +1,6 @@
 export type ScreenMode =
   | 'mainMenu'
+  | 'story'
   | 'levels'
   | 'howto'
   | 'settings'
@@ -7,6 +8,8 @@ export type ScreenMode =
   | 'paused'
   | 'caught'
   | 'ended';
+
+export type TutorialHighlight = 'move' | 'creep' | 'call' | 'throwStone' | 'ember' | 'door' | null;
 
 export type EndOutcome = 'lost' | 'cleared' | 'won';
 
@@ -37,6 +40,7 @@ export interface SaveState {
   mobileOpacity: number;
   leftHanded: boolean;
   vibration: boolean;
+  tutorialCompleted: boolean;
 }
 
 export interface Point2D {
@@ -410,5 +414,12 @@ export interface EngineSnapshot {
   toastKind: 'intro' | 'note' | 'pickup' | null;
   toastId: number;
   scoreSummary: ScoreSummary | null;
+  isTutorial: boolean;
+  tutorialStep: number;
+  tutorialEmberCollected: boolean;
+  tutorialHighlight: TutorialHighlight;
+  tutorialFeedback: string | null;
+  storySlide: number;
+  storyFromMenu: boolean;
   saveState: SaveState;
 }

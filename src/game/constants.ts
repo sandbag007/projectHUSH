@@ -114,3 +114,23 @@ export const JOURNAL_NOTES: readonly (readonly string[])[] = [
     'Day 25 — Sunlight filters near the upper door. Keep moving.',
   ],
 ];
+
+export const STORY_SLIDES = [
+  {
+    text: 'Three nights ago, Mira went into the caves to map them.',
+    isJournal: false,
+  },
+  {
+    text: 'She never came back. You took your lantern and followed.',
+    isJournal: false,
+  },
+  {
+    text: 'The rope snapped. The only way out is further down.',
+    isJournal: false,
+  },
+  {
+    label: 'Torn journal page',
+    text: 'It cannot see. It hears everything.',
+    isJournal: true,
+  },
+] as const;

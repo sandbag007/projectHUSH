@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ActiveKeysState } from '../game/types';
+import type { ActiveKeysState, TutorialHighlight } from '../game/types';
 
 interface ControlsGuideProps {
   activeKeys: ActiveKeysState;
@@ -15,6 +15,7 @@ interface ControlsGuideProps {
   mobileButtonSize: number;
   mobileOpacity: number;
   leftHanded: boolean;
+  tutorialHighlight?: TutorialHighlight;
   onToggleHidden: () => void;
   onTouchMove: (dx: number, dy: number) => void;
   onTouchHide: (active: boolean) => void;
@@ -66,8 +67,9 @@ const HideIcon: React.FC = () => (
 const FloatingJoystickZone: React.FC<{
   leftHanded: boolean;
   opacity: number;
+  highlighted: boolean;
   onMove: (dx: number, dy: number) => void;
-}> = ({ leftHanded, opacity, onMove }) => {
+}> = ({ leftHanded, opacity, highlighted, onMove }) => {
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -163,7 +165,9 @@ const FloatingJoystickZone: React.FC<{
   return (
     <div
       ref={zoneRef}
-      className={`hush-joystick-zone${leftHanded ? ' hush-joystick-zone-left-handed' : ''}`}
+      className={`hush-joystick-zone${leftHanded ? ' hush-joystick-zone-left-handed' : ''}${
+        highlighted ? ' hush-joystick-zone-hl' : ''
+      }`}
       style={{ '--hush-btn-opacity': opacity } as React.CSSProperties}
       aria-label="Floating movement joystick area"
       onPointerDown={(e) => {
@@ -222,6 +226,11 @@ const FloatingJoystickZone: React.FC<{
         resetStick();
       }}
     >
+      {highlighted && (
+        <span className="hush-joystick-hint" aria-hidden="true">
+          Drag to move
+        </span>
+      )}
       <div
         ref={baseRef}
         className="hush-joystick hush-floating-joystick"
@@ -249,6 +258,7 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
   mobileButtonSize,
   mobileOpacity,
   leftHanded,
+  tutorialHighlight = null,
   onToggleHidden,
   onTouchMove,
   onTouchHide,
@@ -293,7 +303,12 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
 
     return (
       <>
-        <FloatingJoystickZone leftHanded={leftHanded} opacity={mobileOpacity} onMove={onTouchMove} />
+        <FloatingJoystickZone
+          leftHanded={leftHanded}
+          opacity={mobileOpacity}
+          highlighted={tutorialHighlight === 'move'}
+          onMove={onTouchMove}
+        />
 
         <div
           className={`hush-arc-actions${leftHanded ? ' hush-arc-actions-left-handed' : ''}`}
@@ -305,7 +320,9 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
             type="button"
             disabled={stonesLeft <= 0}
             aria-label={`Throw stone (${stonesLeft} left)`}
-            className={`stone-btn hush-arc-btn hush-arc-throw${activeKeys.throwStone ? ' hush-mobile-btn-active' : ''}`}
+            className={`stone-btn hush-arc-btn hush-arc-throw${activeKeys.throwStone ? ' hush-mobile-btn-active' : ''}${
+              tutorialHighlight === 'throwStone' ? ' hush-tutorial-hl' : ''
+            }`}
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -342,7 +359,9 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
             type="button"
             aria-pressed={hideActive}
             aria-label="Toggle creeping and hiding"
-            className={`stone-btn hush-arc-btn hush-arc-hide${hideActive ? ' hush-mobile-btn-active' : ''}`}
+            className={`stone-btn hush-arc-btn hush-arc-hide${hideActive ? ' hush-mobile-btn-active' : ''}${
+              tutorialHighlight === 'creep' ? ' hush-tutorial-hl' : ''
+            }`}
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -380,7 +399,9 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
             ref={callBtnRef}
             type="button"
             aria-label="Call"
-            className="stone-btn hush-arc-btn hush-arc-call"
+            className={`stone-btn hush-arc-btn hush-arc-call${
+              tutorialHighlight === 'call' ? ' hush-tutorial-hl' : ''
+            }`}
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -457,21 +478,47 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
             </button>
           </div>
           <div className="flex flex-col gap-[3px]">
-            <div className={`hush-key-row${activeKeys.move ? ' hush-key-row-active' : ''}`}>
+            <div className={`hush-key-row${activeKeys.move || tutorialHighlight === 'move' ? ' hush-key-row-active' : ''}`}>
               <span>Move:</span>
-              <span className={`hush-key-cap${activeKeys.move ? ' hush-key-cap-active' : ''}`}>WASD / Arrows</span>
+              <span
+                className={`hush-key-cap${activeKeys.move ? ' hush-key-cap-active' : ''}${
+                  tutorialHighlight === 'move' ? ' hush-tutorial-hl' : ''
+                }`}
+              >
+                WASD / Arrows
+              </span>
             </div>
-            <div className={`hush-key-row${activeKeys.creep ? ' hush-key-row-active' : ''}`}>
+            <div className={`hush-key-row${activeKeys.creep || tutorialHighlight === 'creep' ? ' hush-key-row-active' : ''}`}>
               <span>Creep:</span>
-              <span className={`hush-key-cap${activeKeys.creep ? ' hush-key-cap-active' : ''}`}>Shift</span>
+              <span
+                className={`hush-key-cap${activeKeys.creep ? ' hush-key-cap-active' : ''}${
+                  tutorialHighlight === 'creep' ? ' hush-tutorial-hl' : ''
+                }`}
+              >
+                Shift
+              </span>
             </div>
-            <div className={`hush-key-row${activeKeys.call ? ' hush-key-row-active' : ''}`}>
+            <div className={`hush-key-row${activeKeys.call || tutorialHighlight === 'call' ? ' hush-key-row-active' : ''}`}>
               <span>Call:</span>
-              <span className={`hush-key-cap${activeKeys.call ? ' hush-key-cap-active' : ''}`}>Space</span>
+              <span
+                className={`hush-key-cap${activeKeys.call ? ' hush-key-cap-active' : ''}${
+                  tutorialHighlight === 'call' ? ' hush-tutorial-hl' : ''
+                }`}
+              >
+                Space
+              </span>
             </div>
-            <div className={`hush-key-row${activeKeys.throwStone ? ' hush-key-row-active' : ''}`}>
+            <div
+              className={`hush-key-row${
+                activeKeys.throwStone || tutorialHighlight === 'throwStone' ? ' hush-key-row-active' : ''
+              }`}
+            >
               <span>Throw:</span>
-              <span className={`hush-key-cap${activeKeys.throwStone ? ' hush-key-cap-active' : ''}`}>
+              <span
+                className={`hush-key-cap${activeKeys.throwStone ? ' hush-key-cap-active' : ''}${
+                  tutorialHighlight === 'throwStone' ? ' hush-tutorial-hl' : ''
+                }`}
+              >
                 Right-click / F
               </span>
             </div>
@@ -488,7 +535,7 @@ export const ControlsGuide: React.FC<ControlsGuideProps> = ({
           ref={callBtnRef}
           type="button"
           aria-label="Call"
-          className="stone-btn stone-btn-call"
+          className={`stone-btn stone-btn-call${tutorialHighlight === 'call' ? ' hush-tutorial-hl' : ''}`}
           onPointerDown={(e) => {
             e.preventDefault();
             e.stopPropagation();

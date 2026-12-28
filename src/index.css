@@ -879,3 +879,279 @@ body,
   }
 }
 
+/* Story intro overlay */
+.hush-story-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(68px, calc(env(safe-area-inset-top, 0px) + 64px))
+    max(24px, env(safe-area-inset-right, 0px))
+    max(56px, calc(env(safe-area-inset-bottom, 0px) + 44px))
+    max(24px, env(safe-area-inset-left, 0px));
+  background: radial-gradient(circle at 50% 45%, rgba(4, 7, 10, 0.22) 0%, rgba(2, 4, 7, 0.62) 100%);
+  cursor: pointer;
+  touch-action: manipulation;
+  outline: none;
+}
+
+.hush-story-skip {
+  min-width: 84px !important;
+  min-height: 48px !important;
+  padding: 8px 18px !important;
+}
+
+.hush-story-content {
+  max-width: 580px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  animation: hushStoryFade 0.6s ease both;
+}
+
+@keyframes hushStoryFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hush-story-text {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(19px, 3vw, 27px);
+  line-height: 1.55;
+  letter-spacing: 0.025em;
+  color: rgba(232, 238, 244, 0.94);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95);
+}
+
+.hush-story-journal {
+  position: relative;
+  max-width: 440px;
+  width: 100%;
+  padding: 28px 30px 30px;
+  background:
+    radial-gradient(circle at 18% 22%, rgba(255, 244, 214, 0.28) 0%, transparent 48%),
+    linear-gradient(164deg, #d7c7a4 0%, #c0ab80 56%, #a38c60 100%);
+  color: #231910;
+  border-radius: 3px 9px 4px 7px / 6px 3px 8px 4px;
+  border: 1px solid rgba(72, 54, 32, 0.62);
+  box-shadow:
+    inset 0 0 28px rgba(74, 52, 28, 0.34),
+    0 18px 48px rgba(0, 0, 0, 0.85);
+  clip-path: polygon(
+    0% 3%,
+    6% 0%,
+    19% 2%,
+    37% 0%,
+    56% 1.5%,
+    78% 0%,
+    95% 2.5%,
+    100% 0%,
+    99% 26%,
+    100% 54%,
+    98.5% 81%,
+    100% 97%,
+    89% 100%,
+    71% 97.5%,
+    53% 100%,
+    31% 98%,
+    14% 100%,
+    2% 96%,
+    0% 72%,
+    1.5% 42%
+  );
+  transform: rotate(-1.2deg);
+}
+
+.hush-story-journal-label {
+  display: block;
+  margin-bottom: 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(66, 46, 26, 0.72);
+}
+
+.hush-story-journal-text {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(20px, 3vw, 26px);
+  font-style: italic;
+  line-height: 1.48;
+  color: #1e150c;
+  text-shadow: 0 1px 0 rgba(255, 246, 224, 0.35);
+}
+
+.hush-story-footer {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hush-story-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hush-story-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 224, 232, 0.48);
+  background: rgba(214, 224, 232, 0.12);
+  transition: background-color 0.25s ease, transform 0.25s ease;
+}
+
+.hush-story-dot-active {
+  background: rgba(244, 206, 128, 0.92);
+  border-color: rgba(255, 228, 166, 0.95);
+  transform: scale(1.22);
+}
+
+.hush-story-hint {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(214, 226, 236, 0.56);
+  white-space: nowrap;
+}
+
+/* Compulsory tutorial single instruction banner */
+.hush-tutorial-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: min(460px, calc(100% - 380px));
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(232, 188, 102, 0.62);
+  background: rgba(10, 16, 22, 0.88);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.68);
+  text-align: center;
+  pointer-events: none;
+}
+
+.hush-tutorial-banner-touch {
+  bottom: auto;
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 54px);
+  max-width: min(360px, calc(100% - 28px));
+  padding: 7px 14px;
+}
+
+.hush-tutorial-text {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: 0.015em;
+  color: #fff2d4;
+}
+
+.hush-tutorial-feedback {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px;
+  color: #9fe0dc;
+}
+
+/* Gentle breathing control highlight (no rapid flashing) */
+@keyframes hushTutorialBreath {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px rgba(255, 206, 110, 0.72),
+      0 0 14px rgba(255, 190, 82, 0.34);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgba(255, 220, 146, 0.96),
+      0 0 24px rgba(255, 196, 92, 0.6);
+  }
+}
+
+.hush-tutorial-hl {
+  border-color: #ffd37a !important;
+  color: #fff7e0 !important;
+  animation: hushTutorialBreath 1.8s ease-in-out infinite;
+}
+
+.hush-joystick-zone-hl {
+  border: 2px dashed rgba(255, 210, 122, 0.56);
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 62%, rgba(255, 196, 92, 0.1) 0%, transparent 62%);
+}
+
+.hush-joystick-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 122, 0.6);
+  background: rgba(10, 16, 22, 0.8);
+  color: #ffeec6;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-height: 460px) {
+  .hush-story-overlay {
+    padding-top: max(54px, calc(env(safe-area-inset-top, 0px) + 52px));
+    padding-bottom: max(48px, calc(env(safe-area-inset-bottom, 0px) + 38px));
+  }
+  .hush-story-journal {
+    padding: 18px 22px 20px;
+  }
+  .hush-tutorial-banner-touch {
+    top: max(12px, env(safe-area-inset-top, 0px));
+    max-width: min(360px, calc(100% - 210px));
+    padding: 6px 12px;
+  }
+  .hush-tutorial-text {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hush-story-content,
+  .hush-tutorial-hl {
+    animation: none !important;
+  }
+  .hush-tutorial-hl {
+    box-shadow: 0 0 0 2px rgba(255, 214, 130, 0.92);
+  }
+}
+
+
